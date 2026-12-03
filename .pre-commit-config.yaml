@@ -1,0 +1,48 @@
+minimum_pre_commit_version: "3.7.0"
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff
+        args: ["--config=backend/pyproject.toml"]
+        files: ^backend/
+      - id: ruff-format
+        args: ["--config=backend/pyproject.toml"]
+        files: ^backend/
+
+  # Frontend checks run through scripts/frontend_task.py, which resolves npm/npm.cmd
+  # on the current platform (a bare `npm` entry fails on Windows).
+  - repo: local
+    hooks:
+      - id: frontend-lint
+        name: frontend eslint
+        entry: python scripts/frontend_task.py lint
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js)$
+        pass_filenames: false
+      - id: frontend-format
+        name: frontend prettier check
+        entry: python scripts/frontend_task.py format:check
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+      - id: frontend-typecheck
+        name: frontend tsc
+        entry: python scripts/frontend_task.py typecheck
+        language: system
+        files: ^frontend/.*\.(ts|tsx)$
+        pass_filenames: false

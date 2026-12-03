@@ -1,0 +1,47 @@
+# Конфигурация инструментов backend.
+# Зависимости ставятся из requirements.txt / requirements-dev.txt (см. docs/decisions.md).
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# "." lets ruff treat `app` as first-party, so `from app...` sorts correctly in tests
+# and in the Alembic env module (which is not a package).
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF", "S"]
+ignore = [
+    # FastAPI передаёт зависимости через аргументы по умолчанию.
+    "B008",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# В тестах assert — штатный механизм проверок.
+"tests/*" = ["S101"]
+"tests/**" = ["S101"]
+# Сгенерированные Alembic миграции могут содержать неиспользуемые импорты.
+"app/infrastructure/migrations/versions/*" = ["F401"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+show_error_codes = true
+pretty = true
+# Миграции генерируются Alembic и не являются частью типизированного кода приложения.
+exclude = ["^app/infrastructure/migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["alembic.*", "pytest.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "integration: требует запущенного PostgreSQL (TEST_DATABASE_URL)",
+]

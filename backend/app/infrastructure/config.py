@@ -1,0 +1,69 @@
+"""Configuration loaded from environment variables.
+
+Every limit and threshold that SPEC marks as configurable comes from the
+environment, so behaviour can be tuned without code changes (SPEC section 15).
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings for the whole backend."""
+
+    model_config = SettingsConfigDict(
+        # First path lets `cd backend && uvicorn ...` read the repository-root .env;
+        # the second covers a backend-local file. Missing files are ignored.
+        env_file=("../.env", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_version: str = "0.1.0"
+
+    # Database. The default targets a locally published PostgreSQL; docker compose
+    # overrides DATABASE_URL with the `db` service hostname.
+    database_url: str = "postgresql+asyncpg://documind:documind@localhost:5432/documind"
+    database_echo: bool = False
+    database_pool_size: int = Field(default=5, ge=1, le=100)
+    database_pool_timeout_seconds: float = Field(default=10.0, gt=0)
+    database_healthcheck_timeout_seconds: float = Field(default=2.0, gt=0)
+
+    # Providers. The concrete vendor is not chosen yet (SPEC section 15).
+    llm_provider: str = "fake"
+    llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
+    embedding_provider: str = "fake"
+    embedding_model: str = "fake-embedding-v1"
+    embedding_dim: int = Field(default=1536, ge=1, le=16000)
+
+    # Web crawler limits (SPEC FR-03, NFR-04).
+    crawler_max_pages: int = Field(default=100, ge=1)
+    crawler_max_depth: int = Field(default=2, ge=0)
+    crawler_max_page_bytes: int = Field(default=5 * 1024 * 1024, ge=1)
+    crawler_request_timeout_seconds: float = Field(default=15.0, gt=0)
+    crawler_request_delay_seconds: float = Field(default=1.0, ge=0)
+    crawler_max_redirects: int = Field(default=5, ge=0)
+    crawler_respect_robots_txt: bool = True
+
+    # Upload limits (SPEC FR-04, NFR-04).
+    upload_max_pdf_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
+    upload_max_pdf_pages: int = Field(default=300, ge=1)
+    upload_max_markdown_bytes: int = Field(default=2 * 1024 * 1024, ge=1)
+
+    # Chunking (SPEC 7.1) and retrieval (SPEC 7.3). Threshold semantics depend on the
+    # chosen embedding model, so only a non-negative bound is enforced here.
+    chunk_size_tokens: int = Field(default=600, ge=1)
+    chunk_overlap_tokens: int = Field(default=100, ge=0)
+    retrieval_top_k: int = Field(default=6, ge=1)
+    retrieval_min_score: float = Field(default=0.0, ge=0.0)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings instance."""
+    return Settings()
