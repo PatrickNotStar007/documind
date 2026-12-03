@@ -7,7 +7,12 @@
   --muted: #9aa3b2;
   --ok: #4ade80;
   --error: #f87171;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
 }
 
 * {

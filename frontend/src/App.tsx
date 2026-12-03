@@ -6,9 +6,7 @@ import { fetchHealth } from './api/health'
 import type { HealthResponse } from './api/types'
 
 type HealthState =
-  | { kind: 'loading' }
-  | { kind: 'ok'; health: HealthResponse }
-  | { kind: 'error'; message: string }
+  { kind: 'loading' } | { kind: 'ok'; health: HealthResponse } | { kind: 'error'; message: string }
 
 const INITIAL_STATE: HealthState = { kind: 'loading' }
 
@@ -64,7 +62,9 @@ export default function App(): ReactElement {
         {state.kind === 'error' && (
           <div className="status status--error" role="alert">
             <p>{state.message}</p>
-            <button type="button" onClick={retry}>Retry</button>
+            <button type="button" onClick={retry}>
+              Retry
+            </button>
           </div>
         )}
       </section>
