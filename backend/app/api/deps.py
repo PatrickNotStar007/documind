@@ -1,13 +1,21 @@
-"""FastAPI dependencies: request-scoped database sessions and settings."""
+"""FastAPI dependencies: request-scoped database sessions, repositories and storage."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.repositories import SourceRepository, TechnologyRepository
+from app.domain.storage import FileStore
 from app.infrastructure.config import Settings
+from app.infrastructure.file_store import LocalFileStore
+from app.infrastructure.repositories import (
+    SqlAlchemySourceRepository,
+    SqlAlchemyTechnologyRepository,
+)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -21,3 +29,22 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     async with factory() as session:
         yield session
+
+
+def get_technology_repository(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TechnologyRepository:
+    """Provide the catalog repository for one request."""
+    return SqlAlchemyTechnologyRepository(session)
+
+
+def get_source_repository(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> SourceRepository:
+    """Provide the source repository for one request."""
+    return SqlAlchemySourceRepository(session)
+
+
+def get_file_store(settings: Annotated[Settings, Depends(get_app_settings)]) -> FileStore:
+    """Provide the upload storage bound to the configured directory."""
+    return LocalFileStore(settings.upload_dir)

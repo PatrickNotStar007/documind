@@ -7,9 +7,15 @@ environment, so behaviour can be tuned without code changes (SPEC section 15).
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_seed_path() -> Path:
+    """Repository seed file resolved independently of the process working directory."""
+    return Path(__file__).resolve().parents[2] / "seed" / "technologies.json"
 
 
 class Settings(BaseSettings):
@@ -54,6 +60,12 @@ class Settings(BaseSettings):
     upload_max_pdf_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
     upload_max_pdf_pages: int = Field(default=300, ge=1)
     upload_max_markdown_bytes: int = Field(default=2 * 1024 * 1024, ge=1)
+    # Uploaded files are kept on disk; retention is not defined in the MVP
+    # (see docs/decisions.md). In docker compose this path is a named volume.
+    upload_dir: Path = Field(default=Path("data/uploads"))
+
+    # Catalog seed (phase 2, step 3). The list itself is recorded in docs/decisions.md.
+    seed_technologies_path: Path = Field(default_factory=_default_seed_path)
 
     # Chunking (SPEC 7.1) and retrieval (SPEC 7.3). Threshold semantics depend on the
     # chosen embedding model, so only a non-negative bound is enforced here.

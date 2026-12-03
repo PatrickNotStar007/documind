@@ -23,6 +23,7 @@ dist/
 coverage/
 
 # Local data and logs
+data/
 pgdata/
 *.log
 

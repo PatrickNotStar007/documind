@@ -33,6 +33,9 @@ services:
         condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      # Uploaded PDF/Markdown files survive container restarts (phase 2 step 6).
+      - uploads-data:/app/data/uploads
     healthcheck:
       test: ["CMD", "python", "/app/docker/healthcheck.py"]
       interval: 10s
@@ -54,3 +57,4 @@ services:
 
 volumes:
   db-data:
+  uploads-data:

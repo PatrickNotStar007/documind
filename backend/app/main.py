@@ -11,6 +11,7 @@ from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.infrastructure.config import Settings, get_settings
 from app.infrastructure.database import build_engine, build_session_factory
+from app.infrastructure.seed import seed_catalog_at_startup
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -24,7 +25,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = build_engine(resolved_settings)
         app.state.engine = engine
-        app.state.session_factory = build_session_factory(engine)
+        session_factory = build_session_factory(engine)
+        app.state.session_factory = session_factory
+        await seed_catalog_at_startup(
+            session_factory,
+            resolved_settings.seed_technologies_path,
+        )
         try:
             yield
         finally:

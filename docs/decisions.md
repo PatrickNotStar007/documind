@@ -59,5 +59,72 @@
 
 - Пины Python-зависимостей проверены установкой в `backend/.venv` (Python 3.13): ruff,
   mypy и тесты проходят.
-- `EMBEDDING_DIM` пока не влияет на схему БД: столбец `vector` появится вместе с таблицей
-  чанков в фазе 3. При смене размерности потребуется новая миграция.
+- `EMBEDDING_DIM` задаёт размерность столбца `document_chunks.embedding` в миграции
+  `0002` (фаза 2); при смене размерности нужна новая миграция и полная переиндексация.
+
+## 5. Решения, принятые в фазе 2 (Catalog & Sources)
+
+| Область | Решение | Причина / статус |
+|---------|---------|------------------|
+| Схема БД | Миграция `0002_catalog_and_sources`: `technologies`, `sources`, `index_versions`, `document_chunks`; нативные PostgreSQL enum `source_type`, `source_status`, `index_version_status` | SPEC §8; нативные enum проверяют значения на уровне БД |
+| Циклический внешний ключ | `sources.active_index_version_id` → `index_versions.id` добавляется отдельным `ALTER TABLE`, в моделях — `use_alter=True` | `sources` и `index_versions` ссылаются друг на друга |
+| UUID | `gen_random_uuid()` как server_default, id также генерируется в домене | id нужен до записи в БД (имя файла на диске) |
+| Индексы | `sources.technology_id`, `index_versions.source_id`, `document_chunks.{source_id, technology_id, index_version_id}` | Шаг 1 фазы 2 |
+| Уникальность | `technologies.slug`; `document_chunks(index_version_id, chunk_index)` | SPEC §8 |
+| Вектор | Собственный тип `Vector` (SQLAlchemy `UserDefinedType`), DDL `vector(EMBEDDING_DIM)`; размерность берётся из `EMBEDDING_DIM` при миграции | В фазе 2 столбец только создаётся; адаптер pgvector и операторы — фаза 4 |
+| `document_chunks.embedding` | `NOT NULL` | Чанк без вектора не участвует в retrieval; вставка чанков появится в фазе 3 |
+| Транзакции | Сессия — на запрос; каждый метод записи репозитория коммитит одну строку | В фазе 2 один use case = одна запись. Для атомарной переиндексации в фазе 3 понадобится общая транзакция — зафиксировано как долг |
+| Доменный слой | `Technology`, `Source`, `SourceType`/`SourceStatus`/`IndexVersionStatus`, VO `Slug` и `DocumentationUrl`, правила загрузок в `domain/documents.py` | Валидация не зависит от FastAPI и SQLAlchemy |
+| Ограничения значений | slug ≤ 64, name ≤ 200, description ≤ 2000, URL ≤ 2048, title ≤ 300, file_name ≤ 255 | Предположение реализации: в SPEC границы не заданы; меняется без миграции |
+| Пустой каталог | `GET /api/v1/technologies` отвечает `200 []` | Валидный ответ; состояние «нет технологий» в UI — фаза 6 |
+| Ошибки 404 | Неизвестная технология/источник → `404` с кодом `INVALID_INPUT` | В каталоге раздела 11 SPEC нет `NOT_FOUND`; каталог не расширяем (как в фазе 1) |
+| Дубликат slug | `400 INVALID_INPUT`: проверка в use case плюс перехват `IntegrityError` | Отдельного кода конфликта в SPEC нет |
+| Seed-каталог | `backend/seed/technologies.json`, 7 технологий: Python, FastAPI, PostgreSQL, React, TypeScript, Docker, SQLAlchemy. Список согласован с пользователем, Kubernetes исключён | Открытое решение №4; загрузка идемпотентна по slug |
+| Момент seed | При старте приложения в lifespan, после миграций (entrypoint) | NFR-01: один `docker compose up`. Ошибка чтения seed или недоступная БД логируются, приложение работает с пустым каталогом |
+| Заголовок источника | Для web — `host + path` без схемы, для файла — санитизированное имя; в фазе 3 заменяется реальным `<title>` | SPEC FR-03: заголовок страницы известен только после извлечения |
+| Хранение файлов | `<UPLOAD_DIR>/<source_id>.<ext>`; имя строится из UUID источника, `UPLOAD_DIR` по умолчанию `data/uploads`, в compose — volume `uploads-data` | Имя не зависит от ввода пользователя (нет path traversal); путь детерминирован, отдельный столбец не нужен |
+| Очистка файлов | Автоудаления нет; при ошибке вставки источника сохранённый файл удаляется | Политика хранения не согласована, удаления источников в MVP нет |
+| Валидация загрузок | Расширение + сигнатура `%PDF-` для PDF, декодируемый UTF-8 для Markdown, пустые/пробельные файлы отклоняются; лимиты из `UPLOAD_*`, чтение потоком с обрывом при превышении | Шаг 6 фазы 2 |
+| SSRF | В фазе 2 проверяется только схема `http`/`https`; полный guard — фаза 3, до первого сетевого запроса | Порядок зафиксирован в `docs/plan/ru/00-overview.md` |
+| Ошибки БД | Необработанный `SQLAlchemyError` → `503` с кодом `DATABASE_ERROR` в общем обработчике | SPEC §11, NFR-02: ошибки БД отдельная категория; драйверные детали не уходят клиенту |
+| `python-multipart` | Добавлен в `backend/requirements.txt` | Без него FastAPI не регистрирует multipart-эндпоинт |
+
+## 6. Открытые пункты после фазы 2
+
+- Политика хранения и удаления загруженных файлов не согласована: файлы остаются на
+  диске бессрочно, эндпоинтов удаления источников/технологий в MVP нет.
+- Seed применяется только при старте: если БД была недоступна, каталог останется пустым
+  до перезапуска backend (ручной команды seed пока нет).
+- Частичная уникальность «одна активная версия на источник» не заведена: решение
+  отложено до фазы 3, где появится переключение версий.
+- Смена `EMBEDDING_DIM` требует новой миграции столбца `vector` и полной переиндексации
+  (SPEC 7.2); сейчас размерность фиксируется при применении миграции 0002.
+- Полный SSRF-guard, скачивание страниц, парсеры PDF/Markdown и индексация — фаза 3.
+- Frontend не изменялся: UI каталога и источников — фаза 6.
+- `python-multipart` добавлен в `requirements.txt`; локальный `backend/.venv` и образ
+  обновлены. После изменения зависимостей нужен `pip install -r requirements-dev.txt`
+  (образ пересобирается через `docker compose up --build`).
+- Лимиты `UPLOAD_*` применяются при чтении уже полученного файла: FastAPI/Starlette
+  разбирает multipart и сохраняет файл во временное хранилище до вызова обработчика,
+  поэтому размер HTTP-тела запроса пока не ограничивается (в памяти файл не держится —
+  Starlette спулит его на диск). Ограничение тела запроса — задача фазы 7.
+
+## 7. Проверки, выполненные для фазы 2
+
+- `alembic upgrade head` (PostgreSQL 16 + pgvector из docker compose): применены
+  `0001_enable_pgvector` и `0002_catalog_and_sources`, `alembic current` —
+  `0002_catalog_and_sources (head)`.
+- `ruff check .` — без замечаний; `ruff format --check .` — 46 файлов отформатированы.
+- `mypy app tests` — без ошибок (42 файла).
+- `pytest -m "not integration"` — 41 passed; `pytest -m integration` — 18 passed
+  (тестовая БД `documind_test`, миграции применяются фикстурой).
+- `docker compose up -d --build backend`: `GET /api/v1/health` → `ok`; после старта в
+  каталоге 7 seed-технологий; `POST /technologies`, `POST .../sources/url` и загрузка
+  Markdown → `201`; переименованный `.exe` как `.pdf` и файл с неподдерживаемым
+  расширением → `415 UNSUPPORTED_FILE_TYPE`.
+- Схема в контейнере: `technologies`, `sources`, `index_versions`, `document_chunks`;
+  `document_chunks.embedding` — тип `vector`; enum’ы `source_type`, `source_status`,
+  `index_version_status` с ожидаемыми значениями; таблиц истории чатов нет.
+- Загруженный файл сохранён в volume `uploads-data` под именем `<source_id>.md`;
+  тестовые данные smoke-проверки после неё удалены.
+

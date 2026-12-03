@@ -16,6 +16,7 @@ from typing import Final
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
@@ -134,6 +135,20 @@ def handle_http_exception(_request: Request, exc: Exception) -> JSONResponse:
     return build_error_response(code=code, message=message, status_code=status_code)
 
 
+def handle_database_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Render any uncaught database failure as DATABASE_ERROR / 503.
+
+    Driver payloads may contain connection strings, so only the exception type is
+    logged and the client receives the shared safe message.
+    """
+    logger.error("Database error: %s", type(exc).__name__)
+    return build_error_response(
+        code=ErrorCode.DATABASE_ERROR,
+        message=DEFAULT_MESSAGES[ErrorCode.DATABASE_ERROR],
+        status_code=HTTP_STATUS_BY_CODE[ErrorCode.DATABASE_ERROR],
+    )
+
+
 def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
     """Log the failure server-side and return a safe INTERNAL_ERROR response."""
     logger.exception("Unhandled error", exc_info=exc)
@@ -145,4 +160,5 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, handle_app_error)
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
+    app.add_exception_handler(SQLAlchemyError, handle_database_error)
     app.add_exception_handler(Exception, handle_unexpected_error)

@@ -1,0 +1,37 @@
+[
+  {
+    "slug": "python",
+    "name": "Python",
+    "description": "Язык программирования и его стандартная библиотека."
+  },
+  {
+    "slug": "fastapi",
+    "name": "FastAPI",
+    "description": "Асинхронный веб-фреймворк для Python."
+  },
+  {
+    "slug": "postgresql",
+    "name": "PostgreSQL",
+    "description": "Реляционная СУБД; источник истины для данных приложения."
+  },
+  {
+    "slug": "react",
+    "name": "React",
+    "description": "Библиотека для построения пользовательских интерфейсов."
+  },
+  {
+    "slug": "typescript",
+    "name": "TypeScript",
+    "description": "Типизированное надмножество JavaScript."
+  },
+  {
+    "slug": "docker",
+    "name": "Docker",
+    "description": "Контейнеризация приложений и запуск через docker compose."
+  },
+  {
+    "slug": "sqlalchemy",
+    "name": "SQLAlchemy",
+    "description": "SQL-инструментарий и ORM для Python."
+  }
+]
