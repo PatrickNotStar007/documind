@@ -29,6 +29,8 @@ docs/       План фаз и реестр решений (docs/decisions.md)
 
 ## Разработка без Docker
 
+Требуются те же версии, что в образе и CI: **Python 3.13** и **Node.js 22**.
+
 Backend:
 
 ```bash
