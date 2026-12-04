@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.answering import AnswerService
 from app.application.indexing import IndexingService
 from app.application.retrieval import RetrievalService
 from app.domain.repositories import SourceRepository, TechnologyRepository
@@ -61,4 +62,10 @@ def get_indexing_service(request: Request) -> IndexingService:
 def get_retrieval_service(request: Request) -> RetrievalService:
     """Provide the retrieval service created during application startup."""
     service: RetrievalService = request.app.state.retrieval_service
+    return service
+
+
+def get_answer_service(request: Request) -> AnswerService:
+    """Provide the answering service created during application startup."""
+    service: AnswerService = request.app.state.answer_service
     return service

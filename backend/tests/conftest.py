@@ -110,6 +110,8 @@ def settings(tmp_path: Path) -> Settings:
         embedding_provider="fake",
         embedding_model="fake-embedding-v1",
         embedding_dim=384,
+        # Only the phase 5 fake LLM adapter exists; keep tests independent of .env.
+        llm_provider="fake",
         # Catalog and upload tests assert the state right after the request; running
         # a real crawler there would make them network-dependent. Indexing tests
         # opt in with their own settings copy.
@@ -118,8 +120,8 @@ def settings(tmp_path: Path) -> Settings:
 
 
 @asynccontextmanager
-async def _open_client(app_settings: Settings) -> AsyncIterator[AsyncClient]:
-    """Run the ASGI app with its lifespan and yield an HTTP client."""
+async def _open_app_client(app_settings: Settings) -> AsyncIterator[tuple[FastAPI, AsyncClient]]:
+    """Run the ASGI app with its lifespan and yield the app and an HTTP client."""
     application: FastAPI = create_app(app_settings)
 
     # ASGITransport does not run lifespan events, so enter the lifespan context
@@ -128,7 +130,14 @@ async def _open_client(app_settings: Settings) -> AsyncIterator[AsyncClient]:
     async with router.lifespan_context(application):
         transport = ASGITransport(app=application)
         async with AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-            yield http_client
+            yield application, http_client
+
+
+@asynccontextmanager
+async def _open_client(app_settings: Settings) -> AsyncIterator[AsyncClient]:
+    """Run the ASGI app with its lifespan and yield an HTTP client."""
+    async with _open_app_client(app_settings) as (_, http_client):
+        yield http_client
 
 
 @pytest.fixture
@@ -142,6 +151,14 @@ async def client(settings: Settings) -> AsyncIterator[AsyncClient]:
 def client_factory() -> Callable[[Settings], AbstractAsyncContextManager[AsyncClient]]:
     """Build a client bound to custom settings (for example tighter upload limits)."""
     return _open_client
+
+
+@pytest.fixture
+def app_client_factory() -> (
+    Callable[[Settings], AbstractAsyncContextManager[tuple[FastAPI, AsyncClient]]]
+):
+    """Build a client and expose the app so tests can replace app.state services."""
+    return _open_app_client
 
 
 @pytest.fixture

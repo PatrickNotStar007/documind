@@ -9,7 +9,7 @@ still useful when a parser stored fewer fields.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 
@@ -79,3 +79,15 @@ class RetrievalResult:
 
     def __len__(self) -> int:
         return len(self.chunks)
+
+
+class RetrievalSearcher(Protocol):
+    """The subset of retrieval the answering use case needs.
+
+    ``RetrievalService`` satisfies it structurally, so tests can supply a stub and
+    the answering layer never depends on pgvector or embedding details.
+    """
+
+    async def search(self, technology_id: UUID, question: str) -> RetrievalResult:
+        """Return chunks for one question inside one technology."""
+        ...

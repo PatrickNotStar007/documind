@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domain.answering import QUESTION_MAX_LENGTH
 from app.domain.entities import IndexVersionStatus, SourceStatus, SourceType
 from app.domain.values import (
     DESCRIPTION_MAX_LENGTH,
@@ -101,3 +102,36 @@ class ReindexResponse(BaseModel):
     index_version_id: UUID
     version_status: IndexVersionStatus
     source_status: SourceStatus
+
+
+class AnswerCreate(BaseModel):
+    """Request body of ``POST /api/v1/answers`` (SPEC section 9)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    technology_id: UUID
+    question: str = Field(min_length=1, max_length=QUESTION_MAX_LENGTH)
+
+
+class AnswerSourceResponse(BaseModel):
+    """One verified citation; fields are copied from the retrieved chunk."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    source_id: UUID
+    chunk_id: UUID
+    title: str
+    url: str | None
+    page: int | None
+    quote: str
+
+
+class AnswerResponse(BaseModel):
+    """Grounded answer or an explicit insufficient-context result (FR-06..FR-09)."""
+
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    answer: str
+    insufficient_context: bool
+    limitations: list[str]
+    sources: list[AnswerSourceResponse]
