@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from httpx import AsyncClient
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.health import check_database
 from app.domain.errors import DatabaseUnavailableError
+from app.infrastructure.database import verify_vector_dimension
 
 
 @pytest.mark.integration
@@ -56,3 +57,13 @@ async def test_check_database_maps_driver_errors() -> None:
 
     with pytest.raises(DatabaseUnavailableError):
         await check_database(cast(AsyncSession, FailingSession()), timeout_seconds=1.0)
+
+
+async def test_vector_dimension_check_degrades_when_database_is_unreachable() -> None:
+    """CI unit tests run without PostgreSQL; startup must not fail on connect errors."""
+
+    class FailingFactory:
+        def __call__(self) -> None:
+            raise ConnectionRefusedError("database is not running")
+
+    await verify_vector_dimension(cast(Any, FailingFactory()), 384)

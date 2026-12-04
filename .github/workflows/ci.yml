@@ -32,7 +32,7 @@ jobs:
       - name: Mypy
         run: mypy app tests
       - name: Pytest (unit)
-        run: pytest -m "not integration"
+        run: pytest -m "not integration and not slow"
 
   backend-integration:
     name: backend integration tests
@@ -76,7 +76,7 @@ jobs:
       - name: Verify pgvector extension
         run: psql "postgresql://documind:documind@localhost:5432/documind" -tAc "SELECT extname FROM pg_extension WHERE extname = 'vector'" | grep -qx vector
       - name: Pytest (integration)
-        run: pytest -m integration
+        run: pytest -m "integration and not slow"
 
   frontend:
     name: frontend lint, types, tests

@@ -13,12 +13,12 @@
 | № | Решение | Текущее состояние | Где задаётся |
 |---|---------|-------------------|--------------|
 | 1 | Конкретный LLM-провайдер для MVP | не выбран | `LLM_PROVIDER` |
-| 2 | Конкретная embedding-модель и провайдер | не выбран | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` |
+| 2 | Конкретная embedding-модель и провайдер | **решено в фазе 4:** `intfloat/multilingual-e5-small`, 384, MIT; рантайм `sentence-transformers` | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` |
 | 3 | LangChain или собственная лёгкая RAG-реализация | рекомендация SPEC: свои интерфейсы, без фреймворка | — |
 | 4 | Точный набор предустановленных технологий | не согласован | — |
 | 5 | Ограничения crawler: домены, глубина, страницы, robots.txt | значения по умолчанию — предположение | `CRAWLER_*` |
 | 6 | Максимальный размер PDF/Markdown и лимит страниц | значения по умолчанию — предположение | `UPLOAD_*` |
-| 7 | Chunk size, overlap, top-K, retrieval threshold | значения по умолчанию — предположение | `CHUNK_*`, `RETRIEVAL_*` |
+| 7 | Chunk size, overlap, top-K, retrieval threshold | chunk size/overlap зафиксированы в фазе 4 (400/80 под контекст модели); top-K и threshold остаются предположением | `CHUNK_*`, `RETRIEVAL_*` |
 | 8 | Нужен ли потоковый вывод ответа | нет (позже) | — |
 | 9 | Нужна ли отмена долгой индексации | нет (позже) | — |
 | 10 | Нужна ли аутентификация при локальном использовании | нет (локальный режим) | — |
@@ -52,7 +52,8 @@
 - Значения `CRAWLER_*`, `UPLOAD_*`, `CHUNK_*`, `RETRIEVAL_*` взяты из
   `docs/plan/ru/00-overview.md` как безопасные стартовые значения и подлежат проверке
   на реальных документах.
-- `EMBEDDING_DIM=1536` — плейсхолдер, а не выбранная модель.
+- `EMBEDDING_DIM=1536` был плейсхолдером фаз 1–3; в фазе 4 заменён реальной моделью
+  `intfloat/multilingual-e5-small` (384) и миграцией `0004_embedding_dimension`.
 - Локальный `docker compose` предполагает одного пользователя и отсутствие аутентификации.
 
 ## 4. Открытые пункты после фазы 1
@@ -197,4 +198,135 @@
 - Crawler-тесты используют локальный `ThreadingHTTPServer` (127.0.0.1) и не ходят
   в интернет; SSRF-тесты отдельно проверяют блокировку loopback/private/metadata,
   IPv6-аналоги, mixed DNS answers, redirect на metadata-адрес и DNS rebinding.
+
+## 9. Решения, принятые в фазе 4 (Retrieval)
+
+### 9.1 Embedding-модель и рантайм
+
+| Область | Решение | Причина / статус |
+|---------|---------|------------------|
+| Модель | `intfloat/multilingual-e5-small`; 384 измерения; максимальный контекст 512 токенов; лицензия MIT | Согласовано с пользователем для фазы 4. Поддерживает русский и английский, работает локально без API-ключей и оплаты за токены; после первого скачивания весов — offline |
+| Рантайм | `sentence-transformers==6.3.0` (тянет torch 2.15.0 и transformers 5.26.0) | **Проверено перед выбором:** `fastembed` 0.9.1 (актуальная на момент реализации) не содержит `intfloat/multilingual-e5-small` в `TextEmbedding.list_supported_models()`; в 0.7.4 модели тоже нет. Встроенный список fastembed содержит только `intfloat/multilingual-e5-large`. `TextEmbedding.add_custom_model()` — расширение, а не встроенная поддержка, и потребовало бы отдельного ONNX-артефакта. По условию задачи выбран fallback `sentence-transformers`, версия зафиксирована |
+| Почему не обе библиотеки | В `requirements.txt` только `sentence-transformers`; `fastembed` не добавлен | Требование не дублировать рантаймы; при появлении e5-small в fastembed adapter можно заменить без изменения application-слоя |
+| Префиксы E5 | `"passage: "` для документов, `"query: "` для запросов; добавляются **внутри** `SentenceTransformerEmbeddingProvider` | Модельная карточка E5 требует асимметричные префиксы. `sentence-transformers` не добавляет их сама, поэтому дублирования нет; application/retrieval-код о них не знает |
+| Нормализация | L2-нормализация выполняется в adapter явно, даже при `normalize_embeddings=True` | Cosine similarity корректна только для нормализованных векторов; явная проверка защищает от смены поведения библиотеки и тестируется |
+| Батчи | `embed_documents` сохраняет порядок, передаёт `batch_size=EMBEDDING_BATCH_SIZE` (32) и возвращает результат в исходном порядке | Требование шага 0; батчи уменьшают накладные расходы torch |
+| Event loop | Загрузка модели и `encode` выполняются через `asyncio.to_thread` | Синхронный torch/ONNX-инференс не должен блокировать FastAPI |
+| Загрузка весов | Ленивая, при первом embedding-вызове; в образ веса не запекаются | Startup не зависит от сети; тесты и обычный `pytest` не скачивают модель. Ошибки загрузки/инференса → `EMBEDDING_PROVIDER_ERROR` с безопасным сообщением |
+| Кэш весов | Hugging Face cache; в docker compose — volume `model-cache` на `/app/.cache/huggingface` (`HF_HOME`) | Не скачивать веса при каждом перезапуске; `.dockerignore` не включает кэш, в образ он не попадает |
+| Docker runtime | В `backend/Dockerfile` добавлен пакет `libgomp1`; веса не копируются в образ | torch требует GNU OpenMP, которого нет в `python:3.13-slim` |
+| Конфигурация | `EMBEDDING_PROVIDER=sentence_transformers`, `EMBEDDING_MODEL=intfloat/multilingual-e5-small`, `EMBEDDING_DIM=384`, `EMBEDDING_BATCH_SIZE=32`; `EMBEDDING_PROVIDER=fake` остаётся рабочим для тестов | `FakeEmbeddingProvider` сохранён; тестовая фикстура явно выбирает fake, чтобы не скачивать веса. Если выбран fake, а `EMBEDDING_MODEL` не начинается с `fake`, builder записывает в `index_versions` имя `fake:<model>`: иначе после переключения на реальную модель имя совпало бы, а векторы остались несовместимыми |
+| Проверка размерности | `build_embedding_provider` сверяет `EMBEDDING_DIM` с известной размерностью модели; startup проверяет `document_chunks.embedding` через `format_type(...)`; adapter сверяет `get_embedding_dimension()` (с fallback на старое имя `get_sentence_embedding_dimension()`) | При несовпадении — понятная ошибка `EMBEDDING_PROVIDER_ERROR`, а не тихая запись битых данных. Если БД недоступна на старте, проверка колонки только логируется: `DATABASE_ERROR` обрабатывается отдельно |
+| Chunk size | `CHUNK_SIZE_TOKENS=400`, `CHUNK_OVERLAP_TOKENS=80` | Контекст модели 512 токенов, а оценка токенов приблизительная (слова + пунктуация), поэтому 400 оставляет запас. Это изменение конфигурации, а не новое продуктовое требование |
+
+### 9.2 Миграция и индексы
+
+| Область | Решение | Причина / статус |
+|---------|---------|------------------|
+| Миграция `0004_embedding_dimension` | Удаляет `document_chunks` и `index_versions`; сбрасывает у `sources` `active_index_version_id`, `last_indexed_at` и `status='pending'`; пересоздаёт `document_chunks.embedding` как `vector(384)` | Старые fake-векторы несовместимы с новой моделью; нельзя оставлять active-версию со старой моделью и смешивать embeddings разных моделей (SPEC 7.2). `technologies`, `sources` и загруженные файлы сохраняются |
+| Полная переиндексация | После миграции **все** источники требуют ручного re-index | Данные индекса удалены намеренно; файлы-источники сохранены. Команда re-index — в README |
+| Downgrade | Возвращает `vector(1536)`, но не восстанавливает векторы | Миграция документирована как lossy для индекса; откат нужен только для схемы |
+| Индекс `0005_chunk_embedding_hnsw` | HNSW по `embedding vector_cosine_ops`, `m=16`, `ef_construction=64` | Векторный поиск по cosine distance (SPEC 7.3). Параметры — стартовые для локального MVP; подлежат настройке вместе с eval-набором |
+| Планировщик | Тест с `SET enable_seqscan = off` проверяет, что HNSW-индекс доступен и может использоваться для `ORDER BY embedding <=> ... LIMIT` | На пустой/маленькой таблице планировщик вправе выбрать seq scan; отдельный тест проверяет саму возможность index scan |
+
+### 9.3 Retrieval-семантика
+
+| Область | Решение | Причина / статус |
+|---------|---------|------------------|
+| Интерфейс | `RetrievalService.search(technology_id, question) -> RetrievalResult`; `RetrievedChunk` содержит `chunk_id`, `source_id`, `index_version_id`, `technology_id`, `chunk_index`, `content`, `score`, `title`, `url`, `page`, `heading` (метаданные + fallbacks) | Шаг 1 плана фазы 4; данные достаточны для citations фазы 5 |
+| Область поиска | Обязательный фильтр `document_chunks.technology_id = :technology_id` **и** `sources.technology_id = :technology_id`; JOIN на `index_versions` со `status='active'` и на `sources` | SPEC 6.1/7.3; двойной фильтр защищает от ошибок данных. `sources.status` намеренно **не** фильтруется: во время re-index источник `processing`, но предыдущая active-версия остаётся рабочей (см. §8) |
+| Модель активного индекса | Перед запросом `active_embedding_models(technology_id)`; множество должно быть ровно `{provider.model_name}`, иначе `EMBEDDING_PROVIDER_ERROR`; SQL дополнительно фильтрует `index_versions.embedding_model` | Нельзя смешивать модели в одном активном индексе; ошибка требует re-index, а не тихого пустого результата |
+| Score | `distance = 1 - cos(query, chunk)` (pgvector `<=>`); `score = 1 - distance = cos`; сортировка по возрастанию distance; порог `distance <= 1 - RETRIEVAL_MIN_SCORE` | Формула задокументирована; `RETRIEVAL_TOP_K=6`, `RETRIEVAL_MIN_SCORE=0` по умолчанию (top-K — предположение, порог подбирается на eval-наборе в фазе 7) |
+| Пустой результат | Если ни один чанк не прошёл порог — `RetrievalResult(chunks=())`, не ошибка | Шаг 5 плана; решение о insufficient context принимает фаза 5 (FR-08) |
+| Нет активных индексов | `NO_INDEXED_DOCUMENTS` | Критерий приёмки фазы 4; существующий маппинг HTTP 409 |
+| Несколько источников | Результаты объединяются и сортируются по distance | Шаг 5 плана |
+| Публичный API | В фазе 4 endpoint не добавлялся; сервис собран в lifespan и доступен через dependency `get_retrieval_service` | Граница фазы: `POST /api/v1/answers` и citation validation — фаза 5 |
+| Ошибки embeddings | Ошибки загрузки/инференса/размерности → `EMBEDDING_PROVIDER_ERROR`; текст вопроса не логируется | SPEC §11; безопасные сообщения, детали — в server log |
+
+### 9.4 Политика тестов
+
+- Unit-тесты adapter-а используют подменённый `SentenceEncoder`: проверяют префиксы
+  `query:`/`passage:`, L2-нормализацию, порядок и `batch_size`, размерность 384,
+  несовпадение размерности модели, нулевые/нефинитные векторы и маппинг ошибок
+  загрузки/инференса.
+- Unit- и integration-тесты retrieval используют детерминированные fake-векторы;
+  реальная модель в обычном прогоне не участвует.
+- Интеграционные тесты проверяют: чанки другой технологии не возвращаются; версии
+  `staging`/`failed`/`superseded` не попадают в выдачу; во время re-index используется
+  прежняя active-версия; top-K и порог из конфигурации; объединение нескольких
+  источников; `NO_INDEXED_DOCUMENTS`; несовпадение модели; поля citation-метаданных;
+  HNSW-индекс; миграцию сброса индекса.
+- Тест с реальной моделью (`tests/evaluation/test_embedding_model.py`) помечен
+  `slow`/`model`, включается только `RUN_MODEL_TESTS=1` и не входит в CI; сеть для него
+  не требуется в обычном прогоне. Для полностью offline-прогона можно указать
+  `EMBEDDING_MODEL_PATH` — локальный каталог с файлами модели; без него используется
+  `intfloat/multilingual-e5-small` из кэша HF.
+
+## 10. Открытые пункты после фазы 4
+
+- `RETRIEVAL_TOP_K=6` и `RETRIEVAL_MIN_SCORE=0` — стартовые значения, не проверенные на
+  eval-наборе. Порог зависит от модели; подбирать в фазе 7 (SPEC FR-08).
+- При `RETRIEVAL_MIN_SCORE=0` отбрасываются чанки с отрицательной cosine similarity;
+  это осознанное поведение порога, но его нужно перепроверить на реальных документах.
+- HNSW-параметры (`m=16`, `ef_construction=64`) и `ef_search` не настраивались;
+  фильтрованный ANN-поиск может терять часть recall на больших корпусах.
+- `sentence-transformers` тянет torch (~127 МБ wheel на Windows) и transformers;
+  образ backend стал тяжелее. Если fastembed добавит e5-small, adapter можно
+  переключить без изменения application-слоя.
+- Первый embedding-вызов требует сети для скачивания весов; после кэша возможен
+  offline-режим. В текущем окружении стандартная загрузка через HF CDN была очень
+  медленной, поэтому веса `intfloat/multilingual-e5-small` скачаны в локальный каталог и
+  тест прогнан с `EMBEDDING_MODEL_PATH` + `HF_HUB_OFFLINE=1`. В CI тест с реальной
+  моделью не запускается.
+- Docker-образ с `sentence-transformers`/torch не собирался в этом окружении (Docker
+  API недоступен); `docker compose config` валиден, но фактическая сборка и старт
+  контейнера остаются ручной проверкой.
+- Оценка токенов для chunking остаётся приблизительной (слова + пунктуация), а не
+  tokenizer-ом e5. Очень длинные слова/код могут превысить 512 токенов и будут
+  обрезаны моделью; это ограничение оценки, а не ошибка пайплайна.
+- Публичного retrieval/answer API в фазе 4 нет: сервис подключён, но endpoint и
+  grounded generation — фаза 5.
+- `RetrievalService` не отличает несуществующую технологию от технологии без активных
+  индексов: оба случая дают `NO_INDEXED_DOCUMENTS`. Проверка существования технологии
+  и соответствующий 404 — задача API-слоя фазы 5.
+- После миграции нет автоматического пакетного re-index: переиндексация каждого
+  источника запускается вручную (FR-05, ручной режим).
+- Если `.env` задаёт `EMBEDDING_DIM`, не совпадающий с миграцией/моделью, приложение
+  падает на старте с `EMBEDDING_PROVIDER_ERROR` — это ожидаемая защита, а не баг.
+
+### Проверки, выполненные для фазы 4
+
+- `ruff check app tests` — без замечаний; `ruff format --check app tests` — 78 файлов
+  отформатированы.
+- `mypy app tests` — без ошибок (72 файла).
+- `pytest -m "not integration and not slow"` — 142 passed, 1 skipped (skipped —
+  opt-in тест реальной модели); отдельно проверен прогон с недоступной БД (как в CI
+  unit-job) — проверка размерности деградирует в warning, тесты проходят.
+- `pytest -m "integration and not slow"` — 46 passed, 1 skipped (opt-in тест модели);
+  тестовая БД `documind_test`.
+- Полный прогон `pytest -m "not slow"` — 188 passed, 1 skipped.
+- `alembic upgrade head` на локальной БД `documind`: `0003 → 0004 → 0005`; БД
+  переведена на `vector(384)`, старые индексы удалены, источники сброшены в
+  `pending`. Интеграционный тест отдельно проверяет downgrade до `0003`, вставку
+  старых данных, upgrade до `head` и сохранность `technologies`/`sources`.
+- Интеграционные retrieval-тесты проверяют фильтрацию по технологии, активной версии,
+  поведение во время reindex, top-K/порог, объединение источников, `NO_INDEXED_DOCUMENTS`,
+  несовпадение модели, citation-метаданные и доступность HNSW-индекса планировщику
+  (`SET enable_seqscan = off`).
+- Startup с реальным `EMBEDDING_PROVIDER=sentence_transformers` на мигрированной БД:
+  `SentenceTransformerEmbeddingProvider(intfloat/multilingual-e5-small, 384)` и
+  `RetrievalService` создаются без скачивания весов (ленивая загрузка).
+- Установленный рантайм: `sentence-transformers 6.3.0`, `torch 2.15.0+cpu`,
+  `transformers 5.26.0`.
+- **Тест с реальной моделью пройден:** `RUN_MODEL_TESTS=1
+  EMBEDDING_MODEL_PATH=<локальный каталог> HF_HUB_OFFLINE=1 pytest -m model` — 2 passed.
+  Проверены 384 измерения, L2-нормализация и ранжирование русскоязычного запроса выше
+  нерелевантного фрагмента. Веса `intfloat/multilingual-e5-small` (MIT) скачаны в
+  локальный кэш; стандартный HF-путь в этом окружении был очень медленным, поэтому
+  использован локальный каталог.
+- `docker compose config --quiet` — конфигурация валидна (volume `model-cache` и
+  `HF_HOME` присутствуют).
+- Docker-образ с новыми зависимостями не собирался: Docker API недоступен из
+  текущего окружения; проверен только `docker compose config`. Сборку и запуск
+  `docker compose up --build` нужно выполнить на машине с Docker.
 

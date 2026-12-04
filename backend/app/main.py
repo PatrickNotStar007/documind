@@ -10,13 +10,19 @@ from fastapi import FastAPI
 from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.application.indexing import IndexingService, recover_interrupted_indexing
+from app.application.retrieval import RetrievalService
 from app.infrastructure.chunking import TextChunker
 from app.infrastructure.config import Settings, get_settings
-from app.infrastructure.database import build_engine, build_session_factory
+from app.infrastructure.database import (
+    build_engine,
+    build_session_factory,
+    verify_vector_dimension,
+)
 from app.infrastructure.embeddings import build_embedding_provider
 from app.infrastructure.file_store import LocalFileStore
 from app.infrastructure.indexing_store import SqlAlchemyIndexingStore
 from app.infrastructure.loaders import build_source_loaders
+from app.infrastructure.retrieval_store import SqlAlchemyRetrievalStore
 from app.infrastructure.seed import seed_catalog_at_startup
 
 
@@ -36,15 +42,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         file_store = LocalFileStore(resolved_settings.upload_dir)
         app.state.file_store = file_store
+        embedding_provider = build_embedding_provider(resolved_settings)
+        app.state.embedding_provider = embedding_provider
+        # The provider validates EMBEDDING_DIM against the known model; this check
+        # catches a column left at the old width by an unapplied migration.
+        await verify_vector_dimension(session_factory, embedding_provider.dimension)
+
         indexing_store = SqlAlchemyIndexingStore(session_factory)
         app.state.indexing_service = IndexingService(
             store=indexing_store,
             loaders=build_source_loaders(settings=resolved_settings, file_store=file_store),
-            embedding_provider=build_embedding_provider(resolved_settings),
+            embedding_provider=embedding_provider,
             chunker=TextChunker(
                 chunk_size_tokens=resolved_settings.chunk_size_tokens,
                 overlap_tokens=resolved_settings.chunk_overlap_tokens,
             ),
+        )
+        app.state.retrieval_service = RetrievalService(
+            store=SqlAlchemyRetrievalStore(session_factory),
+            embedding_provider=embedding_provider,
+            top_k=resolved_settings.retrieval_top_k,
+            min_score=resolved_settings.retrieval_min_score,
         )
 
         await recover_interrupted_indexing(indexing_store)

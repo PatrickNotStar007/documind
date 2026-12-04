@@ -105,6 +105,11 @@ def settings(tmp_path: Path) -> Settings:
         database_healthcheck_timeout_seconds=5.0,
         upload_dir=tmp_path / "uploads",
         seed_technologies_path=tmp_path / "missing-seed.json",
+        # Tests must never download or load a real model. The fake provider keeps
+        # vectors deterministic and the phase 4 column width (384) is exercised.
+        embedding_provider="fake",
+        embedding_model="fake-embedding-v1",
+        embedding_dim=384,
         # Catalog and upload tests assert the state right after the request; running
         # a real crawler there would make them network-dependent. Indexing tests
         # opt in with their own settings copy.

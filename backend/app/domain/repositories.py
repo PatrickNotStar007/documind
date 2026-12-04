@@ -13,6 +13,7 @@ from uuid import UUID
 
 from app.domain.entities import DocumentChunk, IndexVersion, Source, Technology
 from app.domain.ingestion import RecoveryReport
+from app.domain.retrieval import RetrievedChunk
 
 
 class TechnologyRepository(Protocol):
@@ -96,4 +97,30 @@ class IndexingStore(Protocol):
 
     async def recover_unfinished(self) -> RecoveryReport:
         """Fail interrupted runs at startup, restoring usable previous indexes."""
+        ...
+
+
+class RetrievalStore(Protocol):
+    """Read-only vector search restricted to one technology and active indexes.
+
+    The implementation must join ``sources``/``index_versions`` and filter by
+    ``index_versions.status = 'active'``. It must **not** filter by
+    ``sources.status = 'ready'``: during a re-index the source is ``processing``
+    while its previous active version is still the one retrieval should use.
+    """
+
+    async def active_embedding_models(self, technology_id: UUID) -> frozenset[str]:
+        """Return distinct embedding models of active versions for a technology."""
+        ...
+
+    async def search(
+        self,
+        *,
+        technology_id: UUID,
+        query_embedding: Sequence[float],
+        embedding_model: str,
+        limit: int,
+        min_score: float,
+    ) -> list[RetrievedChunk]:
+        """Return at most ``limit`` chunks with ``score >= min_score``, best first."""
         ...

@@ -1,14 +1,15 @@
 """SQLAlchemy type for a ``pgvector`` column.
 
-Only text serialization is implemented here: phase 3 writes vectors, and phase 4
-will add distance operators on top of the same type. Keeping the adapter local
-avoids depending on a vendor package before retrieval needs it.
+The type serializes vectors for writes and exposes the cosine-distance operator
+used by retrieval (SPEC 7.3). Keeping the adapter local avoids depending on a
+vendor package before retrieval needs it.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy.types import UserDefinedType
 
 
@@ -49,6 +50,13 @@ class Vector(UserDefinedType[list[float]]):
             return [float(item) for item in value.strip("[]").split(",") if item.strip()]
 
         return process
+
+    class comparator_factory(UserDefinedType.Comparator[Any]):  # noqa: N801 - SQLAlchemy API name
+        """Operators available on a ``vector`` column."""
+
+        def cosine_distance(self, other: Any) -> Any:
+            """Return ``column <=> other`` (pgvector cosine distance)."""
+            return self.op("<=>", return_type=sa.Float)(other)
 
     def __repr__(self) -> str:
         return f"Vector({self.dim})"

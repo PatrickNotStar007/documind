@@ -1,11 +1,12 @@
 """SQLAlchemy models for technologies, sources, index versions and chunks.
 
 Phase 3 fills the chunk table and adds a partial unique index ensuring at most one
-active version per source.
+active version per source. Phase 4 pins the vector width to the chosen embedding
+model and adds an HNSW index for cosine search.
 
-These models mirror ``app/infrastructure/migrations/versions/0002_catalog_and_sources.py``;
-the migration stays the source of truth for the deployed schema. Only catalog and
-source models are used in phase 2 — chunks are created now and filled in phase 3.
+These models mirror ``app/infrastructure/migrations/versions/0002_catalog_and_sources.py``
+and later migrations; the migrations stay the source of truth for the deployed
+schema.
 """
 
 from __future__ import annotations
@@ -175,6 +176,15 @@ class DocumentChunkModel(Base):
         sa.Index("ix_document_chunks_source_id", "source_id"),
         sa.Index("ix_document_chunks_technology_id", "technology_id"),
         sa.Index("ix_document_chunks_index_version_id", "index_version_id"),
+        # Approximate nearest-neighbour index for the cosine-distance retrieval
+        # query (migration 0005). Built empty; populated as chunks are inserted.
+        sa.Index(
+            "ix_document_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(

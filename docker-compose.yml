@@ -28,6 +28,9 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-documind}:${POSTGRES_PASSWORD:-documind}@db:5432/${POSTGRES_DB:-documind}
+      # Model weights are downloaded on first use and cached in a volume instead of
+      # the image, so restarts do not download them again.
+      HF_HOME: /app/.cache/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -36,6 +39,7 @@ services:
     volumes:
       # Uploaded PDF/Markdown files survive container restarts (phase 2 step 6).
       - uploads-data:/app/data/uploads
+      - model-cache:/app/.cache/huggingface
     healthcheck:
       test: ["CMD", "python", "/app/docker/healthcheck.py"]
       interval: 10s
@@ -58,3 +62,4 @@ services:
 volumes:
   db-data:
   uploads-data:
+  model-cache:

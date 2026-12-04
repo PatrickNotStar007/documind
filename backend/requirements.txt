@@ -12,3 +12,8 @@ httpcore==1.0.9
 trafilatura==2.4.0
 lxml==6.2.1
 pypdf==6.21.4
+# Real embedding runtime. fastembed 0.9.1 does not ship
+# intfloat/multilingual-e5-small, so the phase 4 adapter uses
+# sentence-transformers (see docs/decisions.md). torch and transformers are
+# pulled transitively by this package.
+sentence-transformers==6.3.0

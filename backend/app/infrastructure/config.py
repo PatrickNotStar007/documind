@@ -40,12 +40,17 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: float = Field(default=10.0, gt=0)
     database_healthcheck_timeout_seconds: float = Field(default=2.0, gt=0)
 
-    # Providers. The concrete vendor is not chosen yet (SPEC section 15).
+    # Providers. The LLM vendor is not chosen yet (SPEC section 15). The embedding
+    # model is fixed in phase 4; ``fake`` stays available for offline tests.
     llm_provider: str = "fake"
     llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
-    embedding_provider: str = "fake"
-    embedding_model: str = "fake-embedding-v1"
-    embedding_dim: int = Field(default=1536, ge=1, le=16000)
+    embedding_provider: str = "sentence_transformers"
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_dim: int = Field(default=384, ge=1, le=16000)
+    embedding_batch_size: int = Field(default=32, ge=1)
+    # Sentence Transformers / Hugging Face cache. Empty uses the library default;
+    # docker compose points it at a named volume so weights survive restarts.
+    embedding_cache_dir: Path | None = Field(default=None)
 
     # Ingestion. Disabling background indexing keeps sources ``pending``; tests use
     # this to isolate catalog/upload behaviour from the crawler. Default is enabled.
@@ -71,12 +76,14 @@ class Settings(BaseSettings):
     # Catalog seed (phase 2, step 3). The list itself is recorded in docs/decisions.md.
     seed_technologies_path: Path = Field(default_factory=_default_seed_path)
 
-    # Chunking (SPEC 7.1) and retrieval (SPEC 7.3). Threshold semantics depend on the
-    # chosen embedding model, so only a non-negative bound is enforced here.
-    chunk_size_tokens: int = Field(default=600, ge=1)
-    chunk_overlap_tokens: int = Field(default=100, ge=0)
+    # Chunking (SPEC 7.1) and retrieval (SPEC 7.3). 400/80 leave headroom under the
+    # 512-token context of multilingual-e5-small while the token estimate is
+    # approximate (see docs/decisions.md). Threshold semantics depend on the chosen
+    # embedding model, so only a non-negative bound is enforced here.
+    chunk_size_tokens: int = Field(default=400, ge=1)
+    chunk_overlap_tokens: int = Field(default=80, ge=0)
     retrieval_top_k: int = Field(default=6, ge=1)
-    retrieval_min_score: float = Field(default=0.0, ge=0.0)
+    retrieval_min_score: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 @lru_cache(maxsize=1)
