@@ -24,3 +24,24 @@ async def test_catalog_schema_exists_and_has_no_chat_history(clean_database: str
 
     assert table_names >= EXPECTED_TABLES
     assert not any("chat" in name or "message" in name for name in table_names)
+
+
+@pytest.mark.integration
+async def test_one_active_index_version_per_source_is_enforced(clean_database: str) -> None:
+    engine = create_async_engine(clean_database, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(
+                text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'public' "
+                    "AND indexname = 'uq_index_versions_one_active_per_source'"
+                )
+            )
+            indexdef = result.scalar_one_or_none()
+    finally:
+        await engine.dispose()
+
+    assert indexdef is not None
+    assert "UNIQUE" in indexdef
+    assert "status = 'active'" in indexdef

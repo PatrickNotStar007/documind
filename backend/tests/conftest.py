@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -29,6 +29,7 @@ from sqlalchemy.pool import NullPool
 
 from app.infrastructure.config import Settings
 from app.main import create_app
+from tests.local_server import LocalServer
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_DATABASE_URL = "postgresql+asyncpg://documind:documind@localhost:5432/documind_test"
@@ -104,6 +105,10 @@ def settings(tmp_path: Path) -> Settings:
         database_healthcheck_timeout_seconds=5.0,
         upload_dir=tmp_path / "uploads",
         seed_technologies_path=tmp_path / "missing-seed.json",
+        # Catalog and upload tests assert the state right after the request; running
+        # a real crawler there would make them network-dependent. Indexing tests
+        # opt in with their own settings copy.
+        indexing_enabled=False,
     )
 
 
@@ -132,6 +137,16 @@ async def client(settings: Settings) -> AsyncIterator[AsyncClient]:
 def client_factory() -> Callable[[Settings], AbstractAsyncContextManager[AsyncClient]]:
     """Build a client bound to custom settings (for example tighter upload limits)."""
     return _open_client
+
+
+@pytest.fixture
+def local_server() -> Iterator[LocalServer]:
+    """A local HTTP server for crawler tests; no external network is used."""
+    server = LocalServer()
+    try:
+        yield server
+    finally:
+        server.close()
 
 
 @pytest.fixture(scope="session")

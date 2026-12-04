@@ -1,5 +1,8 @@
 """SQLAlchemy models for technologies, sources, index versions and chunks.
 
+Phase 3 fills the chunk table and adds a partial unique index ensuring at most one
+active version per source.
+
 These models mirror ``app/infrastructure/migrations/versions/0002_catalog_and_sources.py``;
 the migration stays the source of truth for the deployed schema. Only catalog and
 source models are used in phase 2 — chunks are created now and filled in phase 3.
@@ -112,7 +115,17 @@ class SourceModel(Base):
 
 class IndexVersionModel(Base):
     __tablename__ = "index_versions"
-    __table_args__ = (sa.Index("ix_index_versions_source_id", "source_id"),)
+    __table_args__ = (
+        sa.Index("ix_index_versions_source_id", "source_id"),
+        # At most one active version per source. Activation supersedes the old
+        # version in the same transaction, so the constraint never blocks a switch.
+        sa.Index(
+            "uq_index_versions_one_active_per_source",
+            "source_id",
+            unique=True,
+            postgresql_where=sa.text("status = 'active'"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         postgresql.UUID(as_uuid=True),

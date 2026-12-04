@@ -1,28 +1,42 @@
-"""Source endpoints (FR-02): web URLs and PDF/Markdown uploads.
-
-Sources are created with status ``pending``; fetching and indexing belong to phase 3.
-"""
+"""Source endpoints (FR-02, FR-05): URLs, uploads and manual re-indexing."""
 
 from __future__ import annotations
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+    status,
+)
 
 from app.api.deps import (
     get_app_settings,
     get_file_store,
+    get_indexing_service,
     get_source_repository,
     get_technology_repository,
 )
-from app.api.schemas import ErrorResponse, SourceResponse, SourceUrlCreate
+from app.api.schemas import (
+    ErrorResponse,
+    ReindexResponse,
+    SourceResponse,
+    SourceUrlCreate,
+)
+from app.application.indexing import IndexingService
 from app.application.sources import (
     add_uploaded_source,
     add_url_source,
     get_source,
     list_technology_sources,
 )
+from app.domain.entities import SourceStatus
+from app.domain.errors import AppError, ErrorCode
 from app.domain.repositories import SourceRepository, TechnologyRepository
 from app.domain.storage import FileStore
 from app.infrastructure.config import Settings
@@ -84,10 +98,13 @@ async def read_source_endpoint(
 async def add_url_source_endpoint(
     technology_id: UUID,
     payload: SourceUrlCreate,
+    background_tasks: BackgroundTasks,
     technologies: Annotated[TechnologyRepository, Depends(get_technology_repository)],
     sources: Annotated[SourceRepository, Depends(get_source_repository)],
+    indexing: Annotated[IndexingService, Depends(get_indexing_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> SourceResponse:
-    """Create a ``pending`` web source; the crawler runs in phase 3."""
+    """Create a web source and schedule indexing in the background."""
     source = await add_url_source(
         technology_id=technology_id,
         url=payload.url,
@@ -96,6 +113,8 @@ async def add_url_source_endpoint(
     )
     if source is None:
         raise HTTPException(status_code=_NOT_FOUND)
+    if settings.indexing_enabled:
+        background_tasks.add_task(indexing.index_new_source, source.id)
     return SourceResponse.model_validate(source)
 
 
@@ -113,13 +132,15 @@ async def add_url_source_endpoint(
 )
 async def upload_source_endpoint(
     technology_id: UUID,
+    background_tasks: BackgroundTasks,
     file: Annotated[UploadFile, File(description="PDF or Markdown document")],
     technologies: Annotated[TechnologyRepository, Depends(get_technology_repository)],
     sources: Annotated[SourceRepository, Depends(get_source_repository)],
     file_store: Annotated[FileStore, Depends(get_file_store)],
+    indexing: Annotated[IndexingService, Depends(get_indexing_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> SourceResponse:
-    """Validate, store and register an uploaded document; indexing runs in phase 3."""
+    """Validate, store and register an uploaded document; indexing runs in the background."""
     source = await add_uploaded_source(
         technology_id=technology_id,
         file_name=file.filename or "",
@@ -132,4 +153,43 @@ async def upload_source_endpoint(
     )
     if source is None:
         raise HTTPException(status_code=_NOT_FOUND)
+    if settings.indexing_enabled:
+        background_tasks.add_task(indexing.index_new_source, source.id)
     return SourceResponse.model_validate(source)
+
+
+@router.post(
+    "/sources/{source_id}/reindex",
+    response_model=ReindexResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Re-index a source manually",
+    responses={
+        400: {"model": ErrorResponse, "description": "A run is already in progress"},
+        404: {"model": ErrorResponse, "description": "Unknown source"},
+        500: {"model": ErrorResponse, "description": "Indexing is disabled"},
+    },
+)
+async def reindex_source_endpoint(
+    source_id: UUID,
+    background_tasks: BackgroundTasks,
+    sources: Annotated[SourceRepository, Depends(get_source_repository)],
+    indexing: Annotated[IndexingService, Depends(get_indexing_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> ReindexResponse:
+    """Create a staging index version and run the pipeline in the background."""
+    source = await get_source(source_id=source_id, sources=sources)
+    if source is None:
+        raise HTTPException(status_code=_NOT_FOUND)
+    if not settings.indexing_enabled:
+        raise AppError(ErrorCode.INDEXING_FAILED, "Indexing is disabled in this configuration.")
+
+    version = await indexing.start_reindex(source_id)
+    if version is None:
+        raise HTTPException(status_code=_NOT_FOUND)
+    background_tasks.add_task(indexing.run_prepared, source, version.id)
+    return ReindexResponse(
+        source_id=source.id,
+        index_version_id=version.id,
+        version_status=version.status,
+        source_status=SourceStatus.PROCESSING,
+    )

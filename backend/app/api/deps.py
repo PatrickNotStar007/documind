@@ -8,10 +8,10 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.indexing import IndexingService
 from app.domain.repositories import SourceRepository, TechnologyRepository
 from app.domain.storage import FileStore
 from app.infrastructure.config import Settings
-from app.infrastructure.file_store import LocalFileStore
 from app.infrastructure.repositories import (
     SqlAlchemySourceRepository,
     SqlAlchemyTechnologyRepository,
@@ -45,6 +45,13 @@ def get_source_repository(
     return SqlAlchemySourceRepository(session)
 
 
-def get_file_store(settings: Annotated[Settings, Depends(get_app_settings)]) -> FileStore:
-    """Provide the upload storage bound to the configured directory."""
-    return LocalFileStore(settings.upload_dir)
+def get_file_store(request: Request) -> FileStore:
+    """Provide the upload storage bound to the running application."""
+    store: FileStore = request.app.state.file_store
+    return store
+
+
+def get_indexing_service(request: Request) -> IndexingService:
+    """Provide the indexing service created during application startup."""
+    service: IndexingService = request.app.state.indexing_service
+    return service

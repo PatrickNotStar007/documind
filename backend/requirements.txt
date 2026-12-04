@@ -6,3 +6,9 @@ alembic==1.14.0
 pydantic==2.10.4
 pydantic-settings==2.7.0
 python-multipart==0.0.20
+httpx==0.28.1
+# httpcore is pinned because the SSRF transport replaces its network backend.
+httpcore==1.0.9
+trafilatura==2.4.0
+lxml==6.2.1
+pypdf==6.21.4

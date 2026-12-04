@@ -1,7 +1,7 @@
 """SQLAlchemy implementations of the catalog and source repositories.
 
 Each write method commits its own transaction: phase 2 creates one row per use
-case. Multi-step transactions (indexing) are introduced in phase 3.
+case. Indexing transactions live in ``app.infrastructure.indexing_store``.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _to_technology(model: TechnologyModel) -> Technology:
     )
 
 
-def _to_source(model: SourceModel) -> Source:
+def to_source(model: SourceModel) -> Source:
     return Source(
         id=model.id,
         technology_id=model.technology_id,
@@ -107,11 +107,11 @@ class SqlAlchemySourceRepository:
             .order_by(SourceModel.created_at.desc(), SourceModel.id.desc())
         )
         result = await self._session.execute(statement)
-        return [_to_source(model) for model in result.scalars().all()]
+        return [to_source(model) for model in result.scalars().all()]
 
     async def get_by_id(self, source_id: UUID) -> Source | None:
         model = await self._session.get(SourceModel, source_id)
-        return None if model is None else _to_source(model)
+        return None if model is None else to_source(model)
 
     async def add(self, source: Source) -> Source:
         self._session.add(_to_source_model(source))

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.domain.errors import AppError, ErrorCode
@@ -88,6 +90,61 @@ class Technology:
                 max_length=DESCRIPTION_MAX_LENGTH,
             ),
             created_at=datetime.now(UTC),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class IndexVersion:
+    """One attempt to index a source (SPEC section 8)."""
+
+    id: UUID
+    source_id: UUID
+    status: IndexVersionStatus
+    embedding_model: str
+    chunk_count: int
+    error_message: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentChunk:
+    """A stored chunk with its embedding and citation metadata."""
+
+    id: UUID
+    source_id: UUID
+    index_version_id: UUID
+    technology_id: UUID
+    chunk_index: int
+    content: str
+    embedding: tuple[float, ...]
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        source_id: UUID,
+        index_version_id: UUID,
+        technology_id: UUID,
+        chunk_index: int,
+        content: str,
+        embedding: Sequence[float],
+        metadata: dict[str, Any],
+    ) -> DocumentChunk:
+        if not content.strip():
+            raise AppError(ErrorCode.INDEXING_FAILED, "A chunk must not be empty.")
+        if not embedding:
+            raise AppError(ErrorCode.EMBEDDING_PROVIDER_ERROR, "An empty embedding was produced.")
+        return cls(
+            id=uuid4(),
+            source_id=source_id,
+            index_version_id=index_version_id,
+            technology_id=technology_id,
+            chunk_index=chunk_index,
+            content=content,
+            embedding=tuple(embedding),
+            metadata=dict(metadata),
         )
 
 

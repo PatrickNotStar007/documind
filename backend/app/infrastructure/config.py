@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     embedding_model: str = "fake-embedding-v1"
     embedding_dim: int = Field(default=1536, ge=1, le=16000)
 
+    # Ingestion. Disabling background indexing keeps sources ``pending``; tests use
+    # this to isolate catalog/upload behaviour from the crawler. Default is enabled.
+    indexing_enabled: bool = True
+
     # Web crawler limits (SPEC FR-03, NFR-04).
     crawler_max_pages: int = Field(default=100, ge=1)
     crawler_max_depth: int = Field(default=2, ge=0)

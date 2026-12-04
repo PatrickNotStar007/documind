@@ -9,8 +9,14 @@ from fastapi import FastAPI
 
 from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
+from app.application.indexing import IndexingService, recover_interrupted_indexing
+from app.infrastructure.chunking import TextChunker
 from app.infrastructure.config import Settings, get_settings
 from app.infrastructure.database import build_engine, build_session_factory
+from app.infrastructure.embeddings import build_embedding_provider
+from app.infrastructure.file_store import LocalFileStore
+from app.infrastructure.indexing_store import SqlAlchemyIndexingStore
+from app.infrastructure.loaders import build_source_loaders
 from app.infrastructure.seed import seed_catalog_at_startup
 
 
@@ -27,6 +33,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         session_factory = build_session_factory(engine)
         app.state.session_factory = session_factory
+
+        file_store = LocalFileStore(resolved_settings.upload_dir)
+        app.state.file_store = file_store
+        indexing_store = SqlAlchemyIndexingStore(session_factory)
+        app.state.indexing_service = IndexingService(
+            store=indexing_store,
+            loaders=build_source_loaders(settings=resolved_settings, file_store=file_store),
+            embedding_provider=build_embedding_provider(resolved_settings),
+            chunker=TextChunker(
+                chunk_size_tokens=resolved_settings.chunk_size_tokens,
+                overlap_tokens=resolved_settings.chunk_overlap_tokens,
+            ),
+        )
+
+        await recover_interrupted_indexing(indexing_store)
         await seed_catalog_at_startup(
             session_factory,
             resolved_settings.seed_technologies_path,

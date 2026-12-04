@@ -7,10 +7,12 @@ depends only on these protocols.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from app.domain.entities import Source, Technology
+from app.domain.entities import DocumentChunk, IndexVersion, Source, Technology
+from app.domain.ingestion import RecoveryReport
 
 
 class TechnologyRepository(Protocol):
@@ -50,4 +52,48 @@ class SourceRepository(Protocol):
 
     async def add(self, source: Source) -> Source:
         """Persist a new source."""
+        ...
+
+
+class IndexingStore(Protocol):
+    """Persistence operations for one indexing run.
+
+    The implementation owns its transactions: preparing a run, writing chunks,
+    activating a version and recording a failure are separate short transactions so
+    no database transaction is held while the network or an embedding provider runs.
+    """
+
+    async def get_source(self, source_id: UUID) -> Source | None:
+        """Return the source being indexed, or ``None``."""
+        ...
+
+    async def begin_indexing(self, source_id: UUID, *, embedding_model: str) -> IndexVersion | None:
+        """Create a ``staging`` version and mark the source ``processing``.
+
+        Returns ``None`` for an unknown source and raises ``INVALID_INPUT`` when the
+        source is already being indexed, so parallel runs cannot overlap.
+        """
+        ...
+
+    async def add_chunks(self, chunks: Sequence[DocumentChunk]) -> None:
+        """Persist chunks in batches; a failure leaves the version ``staging``."""
+        ...
+
+    async def activate(
+        self,
+        version_id: UUID,
+        *,
+        chunk_count: int,
+        title: str | None,
+        indexed_at: datetime,
+    ) -> None:
+        """Atomically switch the active version and clean superseded versions."""
+        ...
+
+    async def fail(self, version_id: UUID, *, error_message: str) -> None:
+        """Mark a staging version ``failed`` and preserve the previous active one."""
+        ...
+
+    async def recover_unfinished(self) -> RecoveryReport:
+        """Fail interrupted runs at startup, restoring usable previous indexes."""
         ...

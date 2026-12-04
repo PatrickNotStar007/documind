@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.entities import SourceStatus, SourceType
+from app.domain.entities import IndexVersionStatus, SourceStatus, SourceType
 from app.domain.values import (
     DESCRIPTION_MAX_LENGTH,
     NAME_MAX_LENGTH,
@@ -90,3 +90,14 @@ class SourceUrlCreate(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     url: str = Field(min_length=1, max_length=URL_MAX_LENGTH)
+
+
+class ReindexResponse(BaseModel):
+    """Result of scheduling a manual re-index (FR-05)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source_id: UUID
+    index_version_id: UUID
+    version_status: IndexVersionStatus
+    source_status: SourceStatus

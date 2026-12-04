@@ -38,6 +38,11 @@ exclude = ["^app/infrastructure/migrations/"]
 module = ["pytest.*"]
 ignore_missing_imports = true
 
+# lxml ships no type information; parsing helpers are isolated in the HTML parser.
+[[tool.mypy.overrides]]
+module = ["lxml", "lxml.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

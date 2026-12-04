@@ -10,6 +10,14 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
+from app.domain.documents import storage_extension
+from app.domain.entities import SourceType
+
+
+def stored_document_name(source_id: UUID, source_type: SourceType) -> str:
+    """Deterministic on-disk name: the source id plus its fixed extension."""
+    return f"{source_id.hex}{storage_extension(source_type)}"
+
 
 class LocalFileStore:
     """Stores uploads as ``<root>/<source_id><extension>``."""
@@ -22,6 +30,10 @@ class LocalFileStore:
         path = self._path_for(stored_name)
         await asyncio.to_thread(self._write, path, content)
         return stored_name
+
+    async def read(self, stored_name: str) -> bytes:
+        path = self._path_for(stored_name)
+        return await asyncio.to_thread(self._read, path)
 
     async def delete(self, stored_name: str) -> None:
         path = self._path_for(stored_name)
@@ -37,6 +49,9 @@ class LocalFileStore:
     def _write(self, path: Path, content: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
+
+    def _read(self, path: Path) -> bytes:
+        return path.read_bytes()
 
     def _unlink(self, path: Path) -> None:
         path.unlink(missing_ok=True)
