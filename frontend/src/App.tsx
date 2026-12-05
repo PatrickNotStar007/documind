@@ -1,77 +1,196 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { askQuestion } from './api/answers'
 import { ApiError } from './api/client'
-import { fetchHealth } from './api/health'
-import type { HealthResponse } from './api/types'
+import { describeApiError } from './api/errors'
+import { AnswerPanel } from './components/AnswerPanel'
+import type { AnswerState } from './components/AnswerPanel'
+import { QuestionForm } from './components/QuestionForm'
+import { SourceManager } from './components/SourceManager'
+import { TechnologyPicker } from './components/TechnologyPicker'
+import { useCatalog } from './hooks/useCatalog'
+import { useSources } from './hooks/useSources'
 
-type HealthState =
-  { kind: 'loading' } | { kind: 'ok'; health: HealthResponse } | { kind: 'error'; message: string }
+export default function App() {
+  const { state: catalogState, reload: reloadCatalog } = useCatalog()
+  const [technologyId, setTechnologyId] = useState('')
+  const [question, setQuestion] = useState('')
+  const [answer, setAnswer] = useState<AnswerState>({ kind: 'initial' })
 
-const INITIAL_STATE: HealthState = { kind: 'loading' }
+  const { state: sourcesState, reload: reloadSources } = useSources(technologyId || null)
 
-export default function App(): ReactElement {
-  const [state, setState] = useState<HealthState>(INITIAL_STATE)
-  const [reloadToken, setReloadToken] = useState(0)
+  const answerController = useRef<AbortController | null>(null)
+  const lastQuestion = useRef('')
 
-  const retry = useCallback(() => {
-    setState({ kind: 'loading' })
-    setReloadToken((token) => token + 1)
-  }, [])
+  const selectedTechnology =
+    catalogState.kind === 'ready'
+      ? (catalogState.technologies.find((technology) => technology.id === technologyId) ?? null)
+      : null
+
+  // If a catalog reload removes the current entry, fall back to the unselected screen.
+  useEffect(() => {
+    if (
+      catalogState.kind === 'ready' &&
+      technologyId &&
+      !catalogState.technologies.some((technology) => technology.id === technologyId)
+    ) {
+      answerController.current?.abort()
+      setTechnologyId('')
+      setAnswer({ kind: 'initial' })
+    }
+  }, [catalogState, technologyId])
 
   useEffect(() => {
-    const controller = new AbortController()
+    return () => {
+      answerController.current?.abort()
+    }
+  }, [])
 
-    const load = async (): Promise<void> => {
+  const handleTechnologyChange = useCallback((nextTechnologyId: string) => {
+    answerController.current?.abort()
+    setTechnologyId(nextTechnologyId)
+    setAnswer({ kind: 'initial' })
+  }, [])
+
+  const ask = useCallback(
+    async (text: string): Promise<void> => {
+      const cleaned = text.trim()
+      if (!technologyId || !cleaned) {
+        return
+      }
+
+      lastQuestion.current = cleaned
+      answerController.current?.abort()
+      const controller = new AbortController()
+      answerController.current = controller
+      setAnswer({ kind: 'loading' })
+
       try {
-        const health = await fetchHealth(controller.signal)
+        const result = await askQuestion(technologyId, cleaned, controller.signal)
         if (!controller.signal.aborted) {
-          setState({ kind: 'ok', health })
+          setAnswer({ kind: 'answer', result })
         }
       } catch (error) {
         if (controller.signal.aborted) {
           return
         }
-        const message = error instanceof ApiError ? error.message : 'Backend is unreachable.'
-        setState({ kind: 'error', message })
+        if (error instanceof ApiError && error.code === 'NO_INDEXED_DOCUMENTS') {
+          setAnswer({ kind: 'no-indexed-docs' })
+        } else {
+          setAnswer({ kind: 'error', message: describeApiError(error) })
+        }
       }
-    }
+    },
+    [technologyId],
+  )
 
-    void load()
-
-    return () => {
-      controller.abort()
+  const handleRetry = useCallback(() => {
+    if (lastQuestion.current) {
+      void ask(lastQuestion.current)
     }
-  }, [reloadToken])
+  }, [ask])
 
   return (
     <main className="app">
-      <header className="app__header">
-        <h1>DocuMind</h1>
-        <p className="app__subtitle">Answers grounded in the selected documentation.</p>
+      <header className="masthead">
+        <div>
+          <h1 className="wordmark">DocuMind</h1>
+          <p className="tagline">Ask the documentation. See the evidence.</p>
+        </div>
+        <p className="masthead__note">Answers stay grounded in the sources you index.</p>
       </header>
 
-      <section className="card" aria-live="polite">
-        <h2>Backend status</h2>
-        {state.kind === 'loading' && <p className="status status--loading">Checking backend…</p>}
-        {state.kind === 'ok' && (
-          <p className="status status--ok">
-            Connected to API {state.health.version} — database is {state.health.database}.
-          </p>
-        )}
-        {state.kind === 'error' && (
-          <div className="status status--error" role="alert">
-            <p>{state.message}</p>
-            <button type="button" onClick={retry}>
-              Retry
-            </button>
-          </div>
-        )}
-      </section>
+      <div className="workspace">
+        <div className="workspace__main">
+          <section className="sheet" aria-labelledby="catalog-heading">
+            <div className="sheet__section">
+              <div className="panel__header">
+                <h2 className="panel__title" id="catalog-heading">
+                  Documentation
+                </h2>
+                <p className="panel__lede">Pick the technology whose documentation to search.</p>
+              </div>
 
-      <p className="app__note">
-        Chat, technology catalog and source management arrive in later phases.
-      </p>
+              {catalogState.kind === 'loading' && (
+                <p className="status-line" role="status">
+                  Loading technologies…
+                </p>
+              )}
+
+              {catalogState.kind === 'error' && (
+                <div className="callout callout--danger" role="alert">
+                  <p>{catalogState.message}</p>
+                  <button type="button" className="button button--quiet" onClick={reloadCatalog}>
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {catalogState.kind === 'ready' && catalogState.technologies.length === 0 && (
+                <div className="callout">
+                  <p>No technologies are available yet.</p>
+                  <p className="hint">Create one through the API, then reload the catalog.</p>
+                  <button type="button" className="button button--quiet" onClick={reloadCatalog}>
+                    Refresh
+                  </button>
+                </div>
+              )}
+
+              {catalogState.kind === 'ready' && catalogState.technologies.length > 0 && (
+                <TechnologyPicker
+                  technologies={catalogState.technologies}
+                  value={technologyId}
+                  onChange={handleTechnologyChange}
+                />
+              )}
+            </div>
+
+            <div className="sheet__section">
+              <div className="panel__header">
+                <h2 className="panel__title">Ask</h2>
+                <p className="panel__lede">
+                  Retrieval is limited to the selected technology and its active indexes.
+                </p>
+              </div>
+
+              <QuestionForm
+                question={question}
+                onQuestionChange={setQuestion}
+                onSubmit={() => void ask(question)}
+                disabled={!selectedTechnology}
+                loading={answer.kind === 'loading'}
+              />
+
+              <AnswerPanel
+                state={answer}
+                hasTechnology={selectedTechnology !== null}
+                onRetry={handleRetry}
+              />
+            </div>
+          </section>
+        </div>
+
+        <aside className="workspace__rail">
+          {selectedTechnology ? (
+            <SourceManager
+              key={selectedTechnology.id}
+              technologyId={selectedTechnology.id}
+              state={sourcesState}
+              onReload={reloadSources}
+            />
+          ) : (
+            <section className="panel panel--placeholder" aria-labelledby="sources-placeholder">
+              <div className="panel__header">
+                <h2 className="panel__title" id="sources-placeholder">
+                  Sources
+                </h2>
+                <p className="panel__lede">Add documentation and follow indexing.</p>
+              </div>
+              <p className="empty-note">Select a technology to manage its documentation sources.</p>
+            </section>
+          )}
+        </aside>
+      </div>
     </main>
   )
 }
