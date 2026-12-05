@@ -7,9 +7,10 @@
 работают; `POST /api/v1/answers` возвращает grounded-ответ с проверенными цитатами.
 Недостаток контекста — штатный ответ `200` с `insufficient_context: true`, а не ошибка.
 
-Конкретный LLM-провайдер пока не выбран (см. `docs/decisions.md`). По умолчанию
-используется `FakeLLMProvider`: он детерминированно цитирует первый найденный фрагмент и
-не понимает смысл вопроса; для реальных ответов нужен адаптер выбранного провайдера.
+LLM: **DeepSeek API** (`deepseek-flash`, OpenAI-compatible) через
+`DeepSeekLLMProvider`. Ключ задаётся в `DEEPSEEK_API_KEY`; без него backend не стартует
+при `LLM_PROVIDER=deepseek`. Для offline-разработки и тестов используйте
+`LLM_PROVIDER=fake` — fake не понимает вопрос и цитирует первый найденный фрагмент.
 
 > После обновления на фазу 4 миграция `0004_embedding_dimension` удаляет старые
 > fake-векторы и переводит все источники в `pending`. Это ожидаемо: **все источники
@@ -18,9 +19,12 @@
 ## Быстрый старт
 
 ```bash
-cp .env.example .env      # при необходимости измените значения
+cp .env.example .env      # впишите DEEPSEEK_API_KEY
 docker compose up --build
 ```
+
+Если ключа DeepSeek пока нет, поставьте `LLM_PROVIDER=fake` в `.env`: приложение
+запустится, но ответы будут фиктивными.
 
 - Frontend: http://localhost:5173
 - Backend health: http://localhost:8000/api/v1/health
@@ -61,7 +65,9 @@ curl -X POST http://localhost:8000/api/v1/answers \
 Ответ содержит `answer`, `insufficient_context`, `limitations` и `sources` с полями
 `source_id`, `chunk_id`, `title`, `url`, `page`, `quote`. Если релевантных фрагментов нет,
 возвращается `200` с `insufficient_context: true` и безопасным сообщением; история
-вопросов и ответов не сохраняется.
+вопросов и ответов не сохраняется. Ошибка DeepSeek (неверный ключ, баланс, rate limit,
+недоступность) возвращается как `502` с кодом `LLM_PROVIDER_ERROR` и безопасным
+сообщением.
 
 ## Структура
 

@@ -12,7 +12,7 @@
 
 | № | Решение | Текущее состояние | Где задаётся |
 |---|---------|-------------------|--------------|
-| 1 | Конкретный LLM-провайдер для MVP | не выбран | `LLM_PROVIDER` |
+| 1 | Конкретный LLM-провайдер для MVP | **решено после фазы 5:** DeepSeek API, модель `deepseek-flash`; см. §12 | `LLM_PROVIDER`, `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL` |
 | 2 | Конкретная embedding-модель и провайдер | **решено в фазе 4:** `intfloat/multilingual-e5-small`, 384, MIT; рантайм `sentence-transformers` | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` |
 | 3 | LangChain или собственная лёгкая RAG-реализация | рекомендация SPEC: свои интерфейсы, без фреймворка | — |
 | 4 | Точный набор предустановленных технологий | не согласован | — |
@@ -337,11 +337,11 @@
 | Область | Решение | Причина / статус |
 |---------|---------|------------------|
 | Порт | `LLMProvider.generate(LLMRequest) -> LLMResponse`; запрос содержит `system_prompt`, `user_prompt` и `response_schema` (JSON Schema), ответ — сырой текст | Application-слой не зависит от SDK; провайдер с нативным structured output может использовать схему, но backend всё равно валидирует результат |
-| Конкретный провайдер | **Не выбран** (открытое решение №1). `build_llm_provider` поддерживает только `fake`; неизвестное значение валит startup с `LLM_PROVIDER_ERROR` | Нельзя выдавать предположение о вендоре за требование; адаптер добавляется после решения пользователя |
-| SDK | В `app/application`, `domain` и `api` нет импортов SDK; единственное место для реального адаптера — `infrastructure/llm.py` | FR-10; замена провайдера не меняет retrieval, prompt builder и HTTP-контракт |
+| Конкретный провайдер | **На момент фазы 5 не выбран**; после фазы 5 выбран DeepSeek API (см. §12). `build_llm_provider` поддерживает `fake` и `deepseek`; неизвестное значение валит startup с `LLM_PROVIDER_ERROR` | Нельзя выдавать предположение о вендоре за требование; решение о DeepSeek принято отдельно и зафиксировано |
+| SDK | В `app/application`, `domain` и `api` нет импортов SDK; реальный адаптер — `infrastructure/llm.py` на `httpx`, без вендорского SDK | FR-10; замена провайдера не меняет retrieval, prompt builder и HTTP-контракт |
 | `FakeLLMProvider` | Без сценария детерминированно цитирует `C1` и возвращает текст первого фрагмента; для тестов принимает список `responses`, включая невалидный JSON и исключения | Позволяет проверить endpoint offline; **не** является моделью, понимающей вопрос |
-| Таймаут | `LLM_REQUEST_TIMEOUT_SECONDS` (default 60) ограничивает один вызов | Настройка из окружения; зависший провайдер не держит запрос бесконечно |
-| Ошибки провайдера | Таймаут, исключение и любой `AppError` провайдера нормализуются в `LLM_PROVIDER_ERROR` (HTTP 502) с общим безопасным сообщением; текст исключения наружу не уходит | Шаг 1 фазы 5; секреты и payload провайдера не попадают в ответ и логи |
+| Таймаут | `LLM_REQUEST_TIMEOUT_SECONDS` (default 60) ограничивает один вызов; `asyncio.timeout` в `AnswerService` и `httpx` timeout в адаптере | Настройка из окружения; зависший провайдер не держит запрос бесконечно |
+| Ошибки провайдера | Таймаут и неожиданные исключения → `LLM_PROVIDER_ERROR` (HTTP 502) с общим безопасным сообщением. `AppError(LLM_PROVIDER_ERROR)` от адаптера сохраняет своё безопасное сообщение (неверный ключ, баланс, rate limit, недоступность); тело ответа и текст исключения наружу не уходят | Шаг 1 фазы 5 + §12; секреты и payload провайдера не попадают в ответ и логи |
 | Повторная попытка | Одна повторная генерация только при невалидном структурированном выводе; ошибки провайдера не повторяются | Шаг 4 фазы 5; повторный запрос не содержит предыдущий вывод модели |
 | Схема ответа | `answer: str`, `citations: list[alias]`, `sufficient: bool`, `unsupported_parts: list[str]`; Pydantic `strict=True`, лишние поля игнорируются | Шаг 4; strict не даёт принять строку вместо bool или число вместо alias |
 | Три состояния | `sufficient=true` — полный ответ; `false` + непустой `answer` — частичный; `false` + пустой `answer` — недостаточно контекста | В плане шага 4 перечислен `sufficient`, а не отдельный enum; backend выводит три состояния из него и `unsupported_parts` |
@@ -376,9 +376,9 @@
 
 ### Открытые пункты после фазы 5
 
-- **Реальный LLM-провайдер не выбран** (открытое решение №1). `LLM_PROVIDER=fake` —
-  только wiring/demo: fake не понимает вопрос и цитирует первый фрагмент. Для реальных
-  ответов нужен адаптер в `infrastructure/llm.py` и решение пользователя о вендоре.
+- **Провайдер выбран после фазы 5:** DeepSeek API (`deepseek-flash`), см. §12.
+  `LLM_PROVIDER=fake` остаётся для тестов/offline и не понимает вопрос; реальные ответы
+  идут через `DeepSeekLLMProvider`.
 - Prompt-injection не оценивался на eval-наборе: разделители и system-правила снижают
   риск, но не являются жёсткой границей безопасности. Это задача фазы 7 (SPEC §12).
 - `RETRIEVAL_TOP_K`/`RETRIEVAL_MIN_SCORE` остаются стартовыми предположениями; качество
@@ -427,6 +427,88 @@
   (история не пишется).
 - Интеграционные тесты используют тестовую БД и `FakeEmbeddingProvider`; внешняя сеть и
   реальная LLM-модель не нужны.
-- Docker-образ и реальный LLM-провайдер не проверялись: Docker API в окружении недоступен,
-  а провайдер ещё не выбран (см. открытые пункты).
+- Docker-образ собран после §12: backend-контейнер healthy, `GET /api/v1/health` → `ok`
+  (см. §12.3).
+
+## 12. Решение после фазы 5: DeepSeek API
+
+### 12.1 Выбор и конфигурация
+
+| Область | Решение | Причина / статус |
+|---------|---------|------------------|
+| Провайдер | DeepSeek API через OpenAI-compatible `POST /chat/completions` | Выбран пользователем после фазы 5; закрывает открытое решение №1 |
+| Модель | `deepseek-flash` по умолчанию; `DEEPSEEK_MODEL` конфигурируем | Актуальная модель из официальной документации DeepSeek на момент решения; `deepseek-v4-pro` доступна, но не выбрана дефолтом из-за цены/латентности |
+| Base URL | `https://api.deepseek.com` по умолчанию; `DEEPSEEK_BASE_URL` конфигурируем | Позволяет использовать прокси/совместимый endpoint; адаптер добавляет `/chat/completions` к base URL |
+| Аутентификация | `DEEPSEEK_API_KEY` хранится как `SecretStr`; при `LLM_PROVIDER=deepseek` без ключа startup падает с `LLM_PROVIDER_ERROR` | Нет тихого fallback на fake/общие знания; ключ не попадает в repr/логи |
+| Адаптер | `DeepSeekLLMProvider` в `infrastructure/llm.py` на `httpx`; вендорский SDK не добавлен | `httpx` уже runtime-зависимость; FR-10 сохраняется |
+| Structured output | `response_format={"type":"json_object"}`; в prompt добавлен пример JSON-формы; backend валидирует Pydantic `strict=True` и делает один retry | DeepSeek JSON mode требует слово `json` и пример; backend остаётся источником истины |
+| Параметры генерации | `temperature=0`, `max_tokens=800`, `stream=false`, timeout из `LLM_REQUEST_TIMEOUT_SECONDS` (60) | Детерминированный grounded-ответ; ограничение размера JSON |
+| Ошибки DeepSeek | 400/413/422 → запрос отклонён; 401 → неверный ключ; 402 → недостаточно баланса; 408 → timeout; 429 → rate limit; 500/502/503/504 → временно недоступен; сеть/timeout/битый payload → безопасные сообщения; всё в `LLM_PROVIDER_ERROR` | HTTP-коды DeepSeek из официальной документации; тело ответа не логируется и не отдаётся клиенту |
+| Retry | В адаптере retry нет; `AnswerService` повторяет только невалидный структурированный вывод (один раз) | Предсказуемая стоимость; без повторных платных вызовов на 429/5xx |
+| Prompt | В system prompt добавлен пример `{"answer": ..., "citations": [...], "sufficient": ..., "unsupported_parts": ...}` | Требование JSON mode DeepSeek и подсказка для любой модели |
+| Default provider | В коде `LLM_PROVIDER=deepseek`; тесты и offline используют `fake`; `.env.example` — deepseek | Выбранный реальный провайдер; fake остаётся для CI/тестов |
+| UI/retrieval | Не менялись | FR-10: замена провайдера не требует правок retrieval/UI |
+
+Официальные источники: [DeepSeek API](https://api-docs.deepseek.com/),
+[JSON Output](https://api-docs.deepseek.com/guides/json_mode/),
+[Error Codes](https://api-docs.deepseek.com/quick_start/error_codes/).
+
+### 12.2 Статус и открытые пункты после подключения DeepSeek
+
+- **Реальный API проверен:** прямой JSON-запрос, `AnswerService` со stub-retrieval и
+  live HTTP-тест `POST /api/v1/answers` на тестовой БД с реальным DeepSeek прошли на
+  `deepseek-flash`; ключ в вывод не попадал. Docker-контейнер backend собран и healthy;
+  `GET /api/v1/health` → `ok`. Полный Docker-сценарий `/answers` с реальной e5-моделью
+  и скачиванием весов отдельно не запускался.
+- Имена моделей и цены DeepSeek меняются; `deepseek-flash` зафиксирован как дефолт, но
+  перед production-использованием нужно сверить с официальным прайсом.
+- JSON mode DeepSeek может вернуть пустой/пробельный `content`; сервис делает один retry,
+  после чего отдаёт `LLM_PROVIDER_ERROR`. На реальном smoke-запросе валидный JSON вернулся
+  с первой попытки; поведение пустого ответа проверено на моках.
+- Нет retry для 429/5xx и сетевых сбоев; при реальной эксплуатации, возможно, понадобится
+  backoff (не добавлялся, чтобы не делать скрытые повторные платные вызовы).
+- Расход токенов не логируется и не сохраняется: `max_tokens=800` ограничивает ответ, но
+  учёта usage/cost пока нет. Это согласуется с FR-11 (не хранить историю), но затрудняет
+  контроль бюджета.
+- Данные уходят в DeepSeek: фрагменты документации и вопрос покидают локальную машину.
+  Для приватной документации это осознанный компромисс; локальный провайдер не настроен.
+- Нет fallback-провайдера при недоступности DeepSeek — по дизайну (не подменять ответ
+  общими знаниями и не создавать неявную зависимость).
+- Адаптер создаёт новый `httpx.AsyncClient` на запрос; для одного пользователя это
+  приемлемо, но connection reuse можно добавить позже.
+- `deepseek-v4-pro` и reasoning-режим не тестировались; реальный вызов был только к
+  `deepseek-flash`.
+- Prompt-injection и качество ответов на реальной модели всё ещё требуют eval-набора
+  (фаза 7).
+- Локальный `.env` настроен на `LLM_PROVIDER=deepseek`; для offline-запуска верните
+  `LLM_PROVIDER=fake`.
+
+### 12.3 Проверки, выполненные для DeepSeek
+
+- `ruff check app tests` — без замечаний; `ruff format --check app tests` — 90 файлов.
+- `mypy app tests` — без ошибок (84 файла).
+- `pytest -m "not integration and not slow"` — 206 passed, 1 skipped (opt-in тест
+  реальной embedding-модели).
+- `pytest -m "integration and not slow"` — **58 passed**, 1 skipped (opt-in тест
+  модели); тестовая БД `documind_test`.
+- Полный `pytest -m "not slow"` — **264 passed, 1 skipped** (PostgreSQL поднята).
+- Новые тесты `tests/test_deepseek_provider.py` (20 шт.) проверяют: URL
+  `/chat/completions`, `Authorization: Bearer`, модель/base URL, `response_format`,
+  `temperature`, `max_tokens`, `stream`, маппинг 400/401/402/408/429/503, timeout,
+  connection error, битый payload, пустой content, отсутствие ключа в логах, выбор
+  провайдера, обязательный ключ и валидацию base URL без credentials.
+- **Реальный smoke-тест DeepSeek пройден** (ключ не выводился): `provider=deepseek:deepseek-flash`,
+  прямой JSON-ответ `{"ok": true}` успешно распарсен; `AnswerService` со stub-retrieval
+  вернул `insufficient_context=false`, ответ «DocuMind uses pgvector for semantic
+  retrieval.», 1 источник, `chunk_id` совпадает с переданным чанком.
+- **Live HTTP-тест `POST /api/v1/answers` пройден** на тестовой БД с реальным DeepSeek:
+  технология → загрузка Markdown → индексация (fake embeddings в тесте) → ответ `200`,
+  `insufficient_context=false`, источник принадлежит загруженному source. Одноразовый
+  live-тест после проверки удалён; в постоянный набор он не входит.
+- Docker: `docker compose up -d --build backend` собрал образ; контейнер backend
+  healthy, `GET /api/v1/health` → `{"status":"ok","database":"ok","version":"0.1.0"}`.
+  Полный Docker-сценарий `/answers` с реальной e5-моделью и скачиванием весов отдельно
+  не запускался; endpoint с реальным DeepSeek проверен через ASGI-тест на тестовой БД.
+- Сетевые вызовы в обычных тестах не используются; реальные вызовы DeepSeek были только
+  в одноразовых smoke/live проверках.
 

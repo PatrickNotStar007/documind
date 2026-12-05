@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,10 +40,18 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: float = Field(default=10.0, gt=0)
     database_healthcheck_timeout_seconds: float = Field(default=2.0, gt=0)
 
-    # Providers. The LLM vendor is not chosen yet (SPEC section 15). The embedding
-    # model is fixed in phase 4; ``fake`` stays available for offline tests.
-    llm_provider: str = "fake"
+    # Providers. DeepSeek is the selected MVP LLM provider; ``fake`` stays available
+    # for tests and offline development (SPEC FR-10, docs/decisions.md). The embedding
+    # model is fixed in phase 4.
+    llm_provider: str = "deepseek"
     llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    llm_max_output_tokens: int = Field(default=800, ge=1)
+    # SecretStr keeps the key out of accidental ``repr``/logs; the builder unwraps it
+    # only when constructing the adapter.
+    deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = Field(default="deepseek-flash", min_length=1)
     embedding_provider: str = "sentence_transformers"
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_dim: int = Field(default=384, ge=1, le=16000)

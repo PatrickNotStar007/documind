@@ -299,14 +299,8 @@ async def test_provider_exception_is_mapped_without_retry() -> None:
     assert len(provider.requests) == 1
 
 
-@pytest.mark.parametrize(
-    "provider_code",
-    [ErrorCode.INVALID_INPUT, ErrorCode.LLM_PROVIDER_ERROR],
-)
-async def test_provider_app_error_is_normalized_to_llm_provider_error(
-    provider_code: ErrorCode,
-) -> None:
-    provider = ScriptedProvider(AppError(provider_code, "provider detail"))
+async def test_provider_app_error_is_normalized_to_llm_provider_error() -> None:
+    provider = ScriptedProvider(AppError(ErrorCode.INVALID_INPUT, "provider detail"))
     service = _service(
         StubRetrieval(RetrievalResult(chunks=(_chunk(),))),
         provider,
@@ -317,6 +311,21 @@ async def test_provider_app_error_is_normalized_to_llm_provider_error(
 
     assert exc_info.value.code is ErrorCode.LLM_PROVIDER_ERROR
     assert "provider detail" not in exc_info.value.message
+
+
+async def test_provider_llm_error_message_is_preserved() -> None:
+    message = "The language model provider rejected the API key."
+    provider = ScriptedProvider(AppError(ErrorCode.LLM_PROVIDER_ERROR, message))
+    service = _service(
+        StubRetrieval(RetrievalResult(chunks=(_chunk(),))),
+        provider,
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await service.answer(technology=_technology(), question="question")
+
+    assert exc_info.value.code is ErrorCode.LLM_PROVIDER_ERROR
+    assert exc_info.value.message == message
 
 
 async def test_provider_timeout_is_mapped_to_a_provider_error() -> None:

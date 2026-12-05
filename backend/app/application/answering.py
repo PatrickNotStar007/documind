@@ -119,8 +119,11 @@ class AnswerService:
             async with asyncio.timeout(self._request_timeout_seconds):
                 return await self._llm_provider.generate(request)
         except AppError as exc:
-            # Provider messages may contain vendor payloads; expose only the stable
-            # code and a safe message at the API boundary.
+            # Adapters construct safe, user-facing LLM messages (for example a
+            # rejected key or rate limit). Other provider AppErrors are remapped so the
+            # client only sees the stable LLM_PROVIDER_ERROR category.
+            if exc.code is ErrorCode.LLM_PROVIDER_ERROR:
+                raise
             logger.error(
                 "LLM provider raised %s: technology=%s provider=%s",
                 exc.code.value,

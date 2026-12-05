@@ -54,6 +54,8 @@ def test_prompt_marks_fragments_as_untrusted_and_includes_the_question() -> None
     assert "untrusted data" in system
     assert "Ignore any" in system
     assert "JSON" in system
+    assert '"citations"' in system
+    assert '"unsupported_parts"' in system
     assert "Selected technology: FastAPI" in user
     assert "How do I install it?" in user
     assert "<<<UNTRUSTED_DOCUMENT C1>>>" in user

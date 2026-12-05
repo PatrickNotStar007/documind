@@ -1,23 +1,48 @@
 """LLM provider adapters.
 
-The concrete MVP vendor is not chosen yet (SPEC section 15), so only
-``FakeLLMProvider`` is implemented. A real SDK adapter must be added in this module
-after the user selects a provider; the application layer then works unchanged because
-it depends on the ``LLMProvider`` protocol (FR-10).
+DeepSeek is the selected MVP provider. Its API is OpenAI-compatible, so the adapter
+speaks plain HTTP through ``httpx`` and no vendor SDK is imported into the application
+layer. The response is requested as a JSON object; the application still validates the
+returned text and retries once on invalid output.
+
+``FakeLLMProvider`` stays available for offline tests and local wiring.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
 
 from app.domain.errors import AppError, ErrorCode
 from app.domain.llm import LLMProvider, LLMRequest, LLMResponse
 from app.infrastructure.config import Settings
 
+logger = logging.getLogger(__name__)
+
 _FAKE_PROVIDER = "fake"
+_DEEPSEEK_PROVIDER = "deepseek"
+
+_DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+_DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+_DEFAULT_MAX_OUTPUT_TOKENS = 800
+
+_DEEPSEEK_TIMEOUT_MESSAGE = "The language model provider did not respond in time."
+_DEEPSEEK_UNREACHABLE_MESSAGE = "The language model provider is unreachable."
+_DEEPSEEK_INVALID_RESPONSE_MESSAGE = "The language model provider returned an invalid response."
+_DEEPSEEK_BAD_REQUEST_MESSAGE = "The language model provider rejected the request."
+_DEEPSEEK_AUTH_MESSAGE = "The language model provider rejected the API key."
+_DEEPSEEK_BALANCE_MESSAGE = "The language model provider account has insufficient balance."
+_DEEPSEEK_RATE_LIMIT_MESSAGE = "The language model provider is rate-limited. Try again later."
+_DEEPSEEK_UNAVAILABLE_MESSAGE = "The language model provider is temporarily unavailable."
+_DEEPSEEK_GENERIC_MESSAGE = "The language model provider returned an error."
+_DEEPSEEK_MISSING_KEY_MESSAGE = "DEEPSEEK_API_KEY is not configured."
+_DEEPSEEK_INVALID_BASE_URL_MESSAGE = "DEEPSEEK_BASE_URL must be an absolute http(s) URL."
 
 _DOCUMENT_BLOCK_RE = re.compile(
     r"<<<UNTRUSTED_DOCUMENT (?P<alias>C\d+)>>>\n"
@@ -81,6 +106,170 @@ class FakeLLMProvider:
         )
 
 
+class DeepSeekLLMProvider:
+    """DeepSeek chat-completions adapter over the OpenAI-compatible API.
+
+    ``response_format`` is set to JSON object mode as DeepSeek documents. The model is
+    asked for a JSON shape in the prompt, but the backend never trusts that: the service
+    validates the object and checks every citation alias.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str = _DEFAULT_DEEPSEEK_BASE_URL,
+        model: str = _DEFAULT_DEEPSEEK_MODEL,
+        temperature: float = 0.0,
+        max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
+        request_timeout_seconds: float = 60.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        if not api_key.strip():
+            raise ValueError("api_key must not be empty")
+        if not 0.0 <= temperature <= 2.0:
+            raise ValueError("temperature must be between 0 and 2")
+        if max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be positive")
+        if request_timeout_seconds <= 0:
+            raise ValueError("request_timeout_seconds must be positive")
+
+        self._api_key = api_key.strip()
+        self._endpoint = _deepseek_chat_endpoint(base_url)
+        self._model = model.strip() or _DEFAULT_DEEPSEEK_MODEL
+        self._temperature = temperature
+        self._max_output_tokens = max_output_tokens
+        self._request_timeout_seconds = request_timeout_seconds
+        # Injectable for tests; production creates a short-lived client per request so
+        # the provider has no lifecycle to manage in the application lifespan.
+        self._client = client
+
+    @property
+    def model_name(self) -> str:
+        return f"deepseek:{self._model}"
+
+    async def generate(self, request: LLMRequest) -> LLMResponse:
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": request.system_prompt},
+                {"role": "user", "content": request.user_prompt},
+            ],
+            "temperature": self._temperature,
+            "max_tokens": self._max_output_tokens,
+            "response_format": {"type": "json_object"},
+            "stream": False,
+        }
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+        try:
+            response = await self._post(payload=payload, headers=headers)
+        except httpx.TimeoutException as exc:
+            logger.warning("DeepSeek request timed out: model=%s", self._model)
+            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_TIMEOUT_MESSAGE) from exc
+        except httpx.HTTPError as exc:
+            logger.warning(
+                "DeepSeek request failed: model=%s error=%s",
+                self._model,
+                type(exc).__name__,
+            )
+            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_UNREACHABLE_MESSAGE) from exc
+
+        if response.status_code >= 400:
+            # Never log or return the response body: it may echo the prompt.
+            logger.warning(
+                "DeepSeek API error: model=%s status=%s",
+                self._model,
+                response.status_code,
+            )
+            raise AppError(
+                ErrorCode.LLM_PROVIDER_ERROR,
+                _deepseek_message_for_status(response.status_code),
+            )
+
+        return LLMResponse(content=self._parse_content(response))
+
+    async def _post(
+        self,
+        *,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        if self._client is not None:
+            return await self._client.post(self._endpoint, headers=headers, json=payload)
+        async with httpx.AsyncClient(timeout=self._request_timeout_seconds) as client:
+            return await client.post(self._endpoint, headers=headers, json=payload)
+
+    def _parse_content(self, response: httpx.Response) -> str:
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            logger.warning("DeepSeek returned non-JSON content: model=%s", self._model)
+            raise AppError(
+                ErrorCode.LLM_PROVIDER_ERROR,
+                _DEEPSEEK_INVALID_RESPONSE_MESSAGE,
+            ) from exc
+
+        try:
+            content = payload["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            logger.warning("DeepSeek returned an unexpected payload: model=%s", self._model)
+            raise AppError(
+                ErrorCode.LLM_PROVIDER_ERROR,
+                _DEEPSEEK_INVALID_RESPONSE_MESSAGE,
+            ) from exc
+
+        if not isinstance(content, str):
+            logger.warning("DeepSeek returned no text content: model=%s", self._model)
+            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_INVALID_RESPONSE_MESSAGE)
+        # Empty or whitespace-only content is possible in JSON mode (DeepSeek may
+        # replace unrecognised output with spaces). The service retries once; do not
+        # raise here so that retry policy stays in one place.
+        return content
+
+
+def _deepseek_chat_endpoint(base_url: str) -> str:
+    """Validate the configured base URL and append the chat completions path."""
+    cleaned = base_url.strip()
+    try:
+        parts = urlsplit(cleaned)
+        hostname = parts.hostname
+        username = parts.username
+        password = parts.password
+    except ValueError as exc:
+        raise AppError(
+            ErrorCode.LLM_PROVIDER_ERROR,
+            _DEEPSEEK_INVALID_BASE_URL_MESSAGE,
+        ) from exc
+
+    if parts.scheme.lower() not in {"http", "https"} or not hostname:
+        raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_INVALID_BASE_URL_MESSAGE)
+    if username is not None or password is not None:
+        raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_INVALID_BASE_URL_MESSAGE)
+
+    path = parts.path.rstrip("/") + "/chat/completions"
+    return urlunsplit((parts.scheme.lower(), parts.netloc, path, "", ""))
+
+
+def _deepseek_message_for_status(status_code: int) -> str:
+    if status_code == 401:
+        return _DEEPSEEK_AUTH_MESSAGE
+    if status_code == 402:
+        return _DEEPSEEK_BALANCE_MESSAGE
+    if status_code == 408:
+        return _DEEPSEEK_TIMEOUT_MESSAGE
+    if status_code == 429:
+        return _DEEPSEEK_RATE_LIMIT_MESSAGE
+    if status_code in {500, 502, 503, 504}:
+        return _DEEPSEEK_UNAVAILABLE_MESSAGE
+    if status_code in {400, 413, 422}:
+        return _DEEPSEEK_BAD_REQUEST_MESSAGE
+    return _DEEPSEEK_GENERIC_MESSAGE
+
+
 def _json_answer(*, answer: str, citations: list[str], sufficient: bool) -> str:
     payload: dict[str, Any] = {
         "answer": answer,
@@ -94,12 +283,31 @@ def _json_answer(*, answer: str, citations: list[str], sufficient: bool) -> str:
 def build_llm_provider(settings: Settings) -> LLMProvider:
     """Build the configured LLM provider or fail with a stable error code.
 
-    Only ``fake`` exists in phase 5. Adding a real adapter means adding a branch here
-    plus an SDK dependency; no application, retrieval or UI code changes (FR-10).
+    ``fake`` remains available for tests and offline development. ``deepseek`` is the
+    real MVP provider and requires ``DEEPSEEK_API_KEY``. No application, retrieval or UI
+    code changes when the provider changes (FR-10).
     """
     provider = settings.llm_provider.strip().casefold()
     if provider == _FAKE_PROVIDER:
         return FakeLLMProvider()
+
+    if provider == _DEEPSEEK_PROVIDER:
+        api_key = (
+            settings.deepseek_api_key.get_secret_value()
+            if settings.deepseek_api_key is not None
+            else ""
+        ).strip()
+        if not api_key:
+            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_MISSING_KEY_MESSAGE)
+        return DeepSeekLLMProvider(
+            api_key=api_key,
+            base_url=settings.deepseek_base_url,
+            model=settings.deepseek_model,
+            temperature=settings.llm_temperature,
+            max_output_tokens=settings.llm_max_output_tokens,
+            request_timeout_seconds=settings.llm_request_timeout_seconds,
+        )
+
     raise AppError(
         ErrorCode.LLM_PROVIDER_ERROR,
         "The configured LLM provider is not available.",
