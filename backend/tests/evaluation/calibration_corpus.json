@@ -1,0 +1,158 @@
+{
+  "documents": [
+    "SPEC.md",
+    "README.md",
+    "docs/decisions.md",
+    "docs/plan/ru/00-overview.md"
+  ],
+  "queries": [
+    {
+      "id": "ssrf-protection",
+      "language": "en",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "запрещать loopback, private",
+      "query": "How does DocuMind protect web ingestion from SSRF?"
+    },
+    {
+      "id": "ssrf-russian",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "запрещать loopback, private",
+      "query": "Какие адреса запрещено загружать при индексации документации?"
+    },
+    {
+      "id": "partial-context",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Ответить на подтверждённую часть",
+      "query": "Что делать, если документация подтверждает вопрос только частично?"
+    },
+    {
+      "id": "citation-validation",
+      "language": "en",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Backend должен проверять, что ссылки/идентификаторы цитат",
+      "query": "How are model citations validated before an answer is returned?"
+    },
+    {
+      "id": "citation-validation-russian",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Backend должен проверять, что ссылки/идентификаторы цитат",
+      "query": "Кто проверяет, что цитаты принадлежат найденным фрагментам?"
+    },
+    {
+      "id": "database",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "PostgreSQL + pgvector",
+      "query": "Какая база данных и расширение используются для хранения векторов?"
+    },
+    {
+      "id": "pdf-pages",
+      "language": "en",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "PDF парсится в текст с сохранением номера страницы",
+      "query": "How is PDF text extracted while preserving page numbers?"
+    },
+    {
+      "id": "index-ready",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Пометить индекс как готовый только после",
+      "query": "Когда индекс помечается как готовый после индексации?"
+    },
+    {
+      "id": "chat-history",
+      "language": "en",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Не создавать таблицу chat history в MVP.",
+      "query": "Does DocuMind store chat history in the database in the MVP?"
+    },
+    {
+      "id": "upload-storage",
+      "language": "ru",
+      "category": "positive",
+      "file": "docs/decisions.md",
+      "marker": "<UPLOAD_DIR>/<source_id>.<ext>",
+      "query": "Где хранятся загруженные PDF и Markdown-файлы?"
+    },
+    {
+      "id": "crawler-limits",
+      "language": "en",
+      "category": "positive",
+      "file": "docs/plan/ru/00-overview.md",
+      "marker": "глубина 2, до 100 страниц",
+      "query": "What are the crawler depth and page limits?"
+    },
+    {
+      "id": "rate-limit",
+      "language": "ru",
+      "category": "positive",
+      "file": "docs/decisions.md",
+      "marker": "429 → rate limit",
+      "query": "Что делает провайдер при ошибке 429?"
+    },
+    {
+      "id": "embedding-model-mixing",
+      "language": "en",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Нельзя смешивать в одной активной коллекции embeddings",
+      "query": "Why can embeddings from different models not be mixed in one index?"
+    },
+    {
+      "id": "embedding-dimension",
+      "language": "ru",
+      "category": "positive",
+      "file": "SPEC.md",
+      "marker": "Размерность вектора должна соответствовать",
+      "query": "Чему должна соответствовать размерность вектора?"
+    },
+    {
+      "id": "negative-kubernetes",
+      "language": "en",
+      "category": "negative",
+      "query": "How do I configure Kubernetes ingress with TLS?"
+    },
+    {
+      "id": "negative-pizza",
+      "language": "ru",
+      "category": "negative",
+      "query": "Как приготовить неаполитанскую пиццу?"
+    },
+    {
+      "id": "negative-capital",
+      "language": "en",
+      "category": "negative",
+      "query": "What is the capital of Australia?"
+    },
+    {
+      "id": "negative-gpu",
+      "language": "ru",
+      "category": "negative",
+      "query": "Как настроить GPU-кластер для обучения трансформеров?"
+    },
+    {
+      "id": "negative-react-state",
+      "language": "en",
+      "category": "negative",
+      "query": "Which React state library should I use for mobile apps?"
+    },
+    {
+      "id": "negative-exchange-rate",
+      "language": "ru",
+      "category": "negative",
+      "query": "Какой курс доллара сегодня?"
+    }
+  ]
+}

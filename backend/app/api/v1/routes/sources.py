@@ -21,6 +21,8 @@ from app.api.deps import (
     get_indexing_service,
     get_source_repository,
     get_technology_repository,
+    rate_limit_reindex,
+    rate_limit_source_writes,
 )
 from app.api.schemas import (
     ErrorResponse,
@@ -99,6 +101,7 @@ async def add_url_source_endpoint(
     technology_id: UUID,
     payload: SourceUrlCreate,
     background_tasks: BackgroundTasks,
+    _rate_limit: Annotated[None, Depends(rate_limit_source_writes)],
     technologies: Annotated[TechnologyRepository, Depends(get_technology_repository)],
     sources: Annotated[SourceRepository, Depends(get_source_repository)],
     indexing: Annotated[IndexingService, Depends(get_indexing_service)],
@@ -133,6 +136,7 @@ async def add_url_source_endpoint(
 async def upload_source_endpoint(
     technology_id: UUID,
     background_tasks: BackgroundTasks,
+    _rate_limit: Annotated[None, Depends(rate_limit_source_writes)],
     file: Annotated[UploadFile, File(description="PDF or Markdown document")],
     technologies: Annotated[TechnologyRepository, Depends(get_technology_repository)],
     sources: Annotated[SourceRepository, Depends(get_source_repository)],
@@ -172,6 +176,7 @@ async def upload_source_endpoint(
 async def reindex_source_endpoint(
     source_id: UUID,
     background_tasks: BackgroundTasks,
+    _rate_limit: Annotated[None, Depends(rate_limit_reindex)],
     sources: Annotated[SourceRepository, Depends(get_source_repository)],
     indexing: Annotated[IndexingService, Depends(get_indexing_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],

@@ -32,7 +32,9 @@ jobs:
       - name: Mypy
         run: mypy app tests
       - name: Pytest (unit)
-        run: pytest -m "not integration and not slow"
+        run: pytest -m "not integration and not slow and not eval"
+      - name: Eval set (metrics per category)
+        run: python -m scripts.run_eval
 
   backend-integration:
     name: backend integration tests
@@ -77,6 +79,17 @@ jobs:
         run: psql "postgresql://documind:documind@localhost:5432/documind" -tAc "SELECT extname FROM pg_extension WHERE extname = 'vector'" | grep -qx vector
       - name: Pytest (integration)
         run: pytest -m "integration and not slow"
+
+  secrets:
+    name: secrets scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   frontend:
     name: frontend lint, types, tests

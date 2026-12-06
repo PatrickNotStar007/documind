@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from uuid import uuid4
+
 import pytest
 
 from app.domain.documents import (
@@ -12,6 +15,7 @@ from app.domain.documents import (
 )
 from app.domain.entities import SourceType
 from app.domain.errors import AppError, ErrorCode
+from app.infrastructure.file_store import LocalFileStore
 
 
 def test_declared_type_uses_the_extension_case_insensitively() -> None:
@@ -74,3 +78,20 @@ def test_whitespace_only_markdown_is_rejected() -> None:
 )
 def test_file_names_are_sanitised(raw: str, expected: str) -> None:
     assert sanitize_file_name(raw) == expected
+
+
+async def test_stored_names_cannot_escape_the_upload_directory(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "uploads")
+
+    with pytest.raises(ValueError):
+        await store.read("../../etc/passwd")
+
+
+async def test_uploaded_files_are_stored_under_a_generated_name(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "uploads")
+    source_id = uuid4()
+
+    stored_name = await store.save(b"%PDF-1.7", source_id=source_id, extension=".pdf")
+
+    assert stored_name == f"{source_id.hex}.pdf"
+    assert await store.read(stored_name) == b"%PDF-1.7"

@@ -109,6 +109,11 @@ def _resolve_url(base_url: str, href: str) -> str | None:
 class HtmlDocumentParser:
     """Turns one crawled HTML page into heading-aware blocks."""
 
+    def __init__(self, *, max_text_bytes: int = 5 * 1024 * 1024) -> None:
+        if max_text_bytes < 1:
+            raise ValueError("max_text_bytes must be positive")
+        self._max_text_bytes = max_text_bytes
+
     def parse(
         self,
         content: bytes,
@@ -147,6 +152,11 @@ class HtmlDocumentParser:
                 ErrorCode.DOCUMENT_PARSE_FAILED,
                 "The HTML document could not be parsed.",
             ) from exc
+        if xml_text and len(xml_text.encode("utf-8")) > self._max_text_bytes:
+            raise AppError(
+                ErrorCode.DOCUMENT_PARSE_FAILED,
+                "The HTML document contains too much extractable text.",
+            )
         blocks = _blocks_from_xml(xml_text, url=url, title=safe_title)
         if not blocks:
             try:
@@ -156,6 +166,11 @@ class HtmlDocumentParser:
                     ErrorCode.DOCUMENT_PARSE_FAILED,
                     "The HTML document could not be parsed.",
                 ) from exc
+            if sum(len(block.text.encode("utf-8")) for block in blocks) > self._max_text_bytes:
+                raise AppError(
+                    ErrorCode.DOCUMENT_PARSE_FAILED,
+                    "The HTML document contains too much extractable text.",
+                )
         if not blocks:
             raise AppError(
                 ErrorCode.DOCUMENT_PARSE_FAILED,

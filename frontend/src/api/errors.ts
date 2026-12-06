@@ -23,9 +23,16 @@ const MESSAGES: Record<string, string> = {
 
 const FALLBACK_MESSAGE = 'Something went wrong. Try again.'
 
+const RATE_LIMITED_MESSAGE = 'Too many requests. Wait a moment and try again.'
+
 /** Turn any request failure into a safe message without technical details. */
 export function describeApiError(error: unknown): string {
   if (error instanceof ApiError) {
+    // Rate limiting reuses the stable INVALID_INPUT catalogue code, so the status is
+    // the only signal that distinguishes it from a genuinely invalid request.
+    if (error.status === 429) {
+      return RATE_LIMITED_MESSAGE
+    }
     return MESSAGES[error.code] ?? FALLBACK_MESSAGE
   }
   return MESSAGES.NETWORK_ERROR ?? FALLBACK_MESSAGE

@@ -55,7 +55,9 @@ class WebSourceLoader:
         guard: SsrfGuard | None = None,
     ) -> None:
         self._settings = settings
-        self._parser = parser or HtmlDocumentParser()
+        self._parser = parser or HtmlDocumentParser(
+            max_text_bytes=settings.crawler_max_extracted_text_bytes
+        )
         self._guard = guard or SsrfGuard()
 
     async def load(self, source: Source) -> ParsedDocument:
@@ -79,6 +81,7 @@ class WebSourceLoader:
         blocks: list[ParsedBlock] = []
         page_title: str | None = None
         parsed_pages = 0
+        extracted_bytes = 0
         for page in pages:
             try:
                 document = self._parser.parse(
@@ -95,6 +98,12 @@ class WebSourceLoader:
             parsed_pages += 1
             if page_title is None:
                 page_title = document.title
+            extracted_bytes += sum(len(block.text.encode("utf-8")) for block in document.blocks)
+            if extracted_bytes > self._settings.crawler_max_extracted_text_bytes:
+                raise AppError(
+                    ErrorCode.DOCUMENT_PARSE_FAILED,
+                    "The documentation contains too much extractable text.",
+                )
             blocks.extend(document.blocks)
 
         if parsed_pages == 0 or not blocks:
@@ -111,7 +120,10 @@ def build_source_loaders(
     file_store: FileStore,
 ) -> Mapping[SourceType, SourceLoader]:
     """Wire the loaders used by the indexing service."""
-    pdf_parser = PdfDocumentParser(max_pages=settings.upload_max_pdf_pages)
+    pdf_parser = PdfDocumentParser(
+        max_pages=settings.upload_max_pdf_pages,
+        max_text_bytes=settings.upload_max_pdf_text_bytes,
+    )
     markdown_parser = MarkdownDocumentParser()
     return {
         SourceType.WEB: WebSourceLoader(settings=settings),

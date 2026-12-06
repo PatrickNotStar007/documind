@@ -249,6 +249,79 @@ def test_deepseek_rejects_a_base_url_with_credentials() -> None:
     assert "pass" not in exc_info.value.message
 
 
+async def test_transient_provider_failure_is_retried() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        del request
+        calls += 1
+        if calls == 1:
+            return httpx.Response(503, json={"error": {"message": "vendor-secret"}})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"answer": "ok"}'}}]},
+        )
+
+    async with httpx.AsyncClient(transport=_transport(handler)) as client:
+        provider = DeepSeekLLMProvider(
+            api_key=_API_KEY,
+            client=client,
+            max_retries=1,
+            retry_backoff_seconds=0,
+        )
+        response = await provider.generate(_request())
+
+    assert response.content == '{"answer": "ok"}'
+    assert calls == 2
+
+
+async def test_authentication_errors_are_not_retried() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        del request
+        calls += 1
+        return httpx.Response(401, json={"error": {"message": "vendor-secret"}})
+
+    async with httpx.AsyncClient(transport=_transport(handler)) as client:
+        provider = DeepSeekLLMProvider(
+            api_key=_API_KEY,
+            client=client,
+            max_retries=2,
+            retry_backoff_seconds=0,
+        )
+        with pytest.raises(AppError) as exc_info:
+            await provider.generate(_request())
+
+    assert calls == 1
+    assert exc_info.value.message == "The language model provider rejected the API key."
+
+
+async def test_retries_are_bounded() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        del request
+        calls += 1
+        return httpx.Response(503, json={"error": {"message": "vendor-secret"}})
+
+    async with httpx.AsyncClient(transport=_transport(handler)) as client:
+        provider = DeepSeekLLMProvider(
+            api_key=_API_KEY,
+            client=client,
+            max_retries=2,
+            retry_backoff_seconds=0,
+        )
+        with pytest.raises(AppError) as exc_info:
+            await provider.generate(_request())
+
+    assert calls == 3
+    assert exc_info.value.message == "The language model provider is temporarily unavailable."
+
+
 def test_deepseek_constructor_validates_parameters() -> None:
     with pytest.raises(ValueError):
         DeepSeekLLMProvider(api_key=" ")
@@ -258,3 +331,7 @@ def test_deepseek_constructor_validates_parameters() -> None:
         DeepSeekLLMProvider(api_key=_API_KEY, max_output_tokens=0)
     with pytest.raises(ValueError):
         DeepSeekLLMProvider(api_key=_API_KEY, request_timeout_seconds=0.0)
+    with pytest.raises(ValueError):
+        DeepSeekLLMProvider(api_key=_API_KEY, max_retries=-1)
+    with pytest.raises(ValueError):
+        DeepSeekLLMProvider(api_key=_API_KEY, retry_backoff_seconds=-0.1)

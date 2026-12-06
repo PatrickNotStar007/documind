@@ -90,6 +90,7 @@ class FakeStore:
         self.activated: list[dict[str, object]] = []
         self.failures: list[tuple[UUID, str]] = []
         self.begin_calls = 0
+        self.events: list[str] = []
 
     async def get_source(self, source_id: UUID) -> Source | None:
         return self.source if source_id == self.source.id else None
@@ -103,6 +104,7 @@ class FakeStore:
         if source_id != self.source.id:
             return None
         self.begin_calls += 1
+        self.events.append("begin")
         version = IndexVersion(
             id=uuid4(),
             source_id=source_id,
@@ -117,6 +119,7 @@ class FakeStore:
         return version
 
     async def add_chunks(self, chunks: Sequence[DocumentChunk]) -> None:
+        self.events.append("chunks")
         self.chunks.extend(chunks)
 
     async def activate(
@@ -127,6 +130,7 @@ class FakeStore:
         title: str | None,
         indexed_at: datetime,
     ) -> None:
+        self.events.append("activate")
         self.activated.append(
             {
                 "version_id": version_id,
@@ -137,6 +141,7 @@ class FakeStore:
         )
 
     async def fail(self, version_id: UUID, *, error_message: str) -> None:
+        self.events.append("fail")
         self.failures.append((version_id, error_message))
 
     async def recover_unfinished(self):  # type: ignore[no-untyped-def]
@@ -204,6 +209,8 @@ async def test_successful_indexing_stores_chunks_and_activates_the_version() -> 
     assert store.activated[0]["chunk_count"] == 1
     assert store.activated[0]["title"] == "Guide"
     assert store.failures == []
+    # ``ready`` (activation) is only requested after chunks and embeddings exist.
+    assert store.events == ["begin", "chunks", "activate"]
 
 
 async def test_loader_failure_is_recorded_and_preserves_previous_state() -> None:
@@ -215,6 +222,8 @@ async def test_loader_failure_is_recorded_and_preserves_previous_state() -> None
     await service.index_new_source(source.id)
 
     assert store.activated == []
+    assert "activate" not in store.events
+    assert store.events[-1] == "fail"
     assert len(store.failures) == 1
     _version_id, message = store.failures[0]
     assert message.startswith("DOCUMENT_PARSE_FAILED:")

@@ -17,10 +17,13 @@ _PARAGRAPH_SPLIT = "\n\n"
 class PdfDocumentParser:
     """Extracts text page by page and records 1-based page numbers."""
 
-    def __init__(self, *, max_pages: int) -> None:
+    def __init__(self, *, max_pages: int, max_text_bytes: int = 10 * 1024 * 1024) -> None:
         if max_pages < 1:
             raise ValueError("max_pages must be positive")
+        if max_text_bytes < 1:
+            raise ValueError("max_text_bytes must be positive")
         self._max_pages = max_pages
+        self._max_text_bytes = max_text_bytes
 
     def parse(
         self,
@@ -53,9 +56,18 @@ class PdfDocumentParser:
                 )
 
             blocks: list[ParsedBlock] = []
+            extracted_bytes = 0
             for page_number, page in enumerate(reader.pages, start=1):
                 raw = page.extract_text() or ""
                 text = normalize_text(raw)
+                extracted_bytes += len(text.encode("utf-8"))
+                if extracted_bytes > self._max_text_bytes:
+                    # A small compressed PDF can expand into an enormous amount of
+                    # text; stop instead of constructing blocks for all of it.
+                    raise AppError(
+                        ErrorCode.DOCUMENT_PARSE_FAILED,
+                        "The PDF document contains too much extractable text.",
+                    )
                 if not text:
                     continue
                 for paragraph in text.split(_PARAGRAPH_SPLIT):

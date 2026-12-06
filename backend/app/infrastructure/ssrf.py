@@ -152,10 +152,22 @@ class SsrfGuard:
 
 
 def _parse_ip_literal(host: str) -> IPAddress | None:
+    """Parse canonical and legacy numeric host forms.
+
+    ``ipaddress`` accepts only dotted-quad IPv4 and regular IPv6. Browsers and
+    ``getaddrinfo`` also accept decimal, octal, hexadecimal and short IPv4 forms
+    (``2130706433``, ``0177.0.0.1``, ``0x7f000001``, ``127.1``). Treating those as
+    ordinary host names would leave the decision to the resolver, so they are parsed
+    and validated as addresses here.
+    """
     candidate = host.strip("[]")
     try:
         return ipaddress.ip_address(candidate)
     except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(candidate))
+    except OSError:
         return None
 
 

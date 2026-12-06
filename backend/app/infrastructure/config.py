@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: float = Field(default=10.0, gt=0)
     database_healthcheck_timeout_seconds: float = Field(default=2.0, gt=0)
 
+    # HTTP request body cap (phase 7). The multipart envelope means the body can be
+    # slightly larger than the largest upload limit; reject larger bodies before
+    # Starlette spools them to disk.
+    max_request_body_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
+
     # Providers. DeepSeek is the selected MVP LLM provider; ``fake`` stays available
     # for tests and offline development (SPEC FR-10, docs/decisions.md). The embedding
     # model is fixed in phase 4.
@@ -47,6 +52,10 @@ class Settings(BaseSettings):
     llm_request_timeout_seconds: float = Field(default=60.0, gt=0)
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_max_output_tokens: int = Field(default=800, ge=1)
+    # Bounded retries for transient provider failures (429/5xx/network). The delay is
+    # doubled per retry by the adapter. Zero disables retries.
+    llm_max_retries: int = Field(default=1, ge=0, le=5)
+    llm_retry_backoff_seconds: float = Field(default=0.5, ge=0.0, le=30.0)
     # SecretStr keeps the key out of accidental ``repr``/logs; the builder unwraps it
     # only when constructing the adapter.
     deepseek_api_key: SecretStr | None = None
@@ -68,6 +77,9 @@ class Settings(BaseSettings):
     crawler_max_pages: int = Field(default=100, ge=1)
     crawler_max_depth: int = Field(default=2, ge=0)
     crawler_max_page_bytes: int = Field(default=5 * 1024 * 1024, ge=1)
+    # Total extracted text across all crawled pages. A page cap alone would still let
+    # ``max_pages * max_page_bytes`` of text reach the database.
+    crawler_max_extracted_text_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
     crawler_request_timeout_seconds: float = Field(default=15.0, gt=0)
     crawler_request_delay_seconds: float = Field(default=1.0, ge=0)
     crawler_max_redirects: int = Field(default=5, ge=0)
@@ -76,6 +88,9 @@ class Settings(BaseSettings):
     # Upload limits (SPEC FR-04, NFR-04).
     upload_max_pdf_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
     upload_max_pdf_pages: int = Field(default=300, ge=1)
+    # A small compressed PDF can inflate into a lot of text (decompression bomb);
+    # extraction stops once this many UTF-8 bytes have been produced.
+    upload_max_pdf_text_bytes: int = Field(default=10 * 1024 * 1024, ge=1)
     upload_max_markdown_bytes: int = Field(default=2 * 1024 * 1024, ge=1)
     # Uploaded files are kept on disk; retention is not defined in the MVP
     # (see docs/decisions.md). In docker compose this path is a named volume.
@@ -91,7 +106,19 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = Field(default=400, ge=1)
     chunk_overlap_tokens: int = Field(default=80, ge=0)
     retrieval_top_k: int = Field(default=6, ge=1)
-    retrieval_min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Calibrated on the project documentation with the real e5 model (see
+    # docs/decisions.md §14.6). The threshold is a conservative floor, not a
+    # sufficient-context classifier: technical off-topic questions still score high,
+    # so the answer model must refuse unsupported questions.
+    retrieval_min_score: float = Field(default=0.78, ge=0.0, le=1.0)
+
+    # Per-client rate limits (phase 7). The application is local and single-user, so
+    # an in-memory sliding window is enough; limits are configured per action.
+    rate_limit_enabled: bool = True
+    rate_limit_window_seconds: float = Field(default=60.0, gt=0)
+    rate_limit_answers: int = Field(default=30, ge=1)
+    rate_limit_source_writes: int = Field(default=20, ge=1)
+    rate_limit_reindex: int = Field(default=10, ge=1)
 
 
 @lru_cache(maxsize=1)

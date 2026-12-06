@@ -56,6 +56,9 @@ _CODE_BY_HTTP_STATUS: Final[Mapping[int, ErrorCode]] = {
     413: ErrorCode.FILE_TOO_LARGE,
     415: ErrorCode.UNSUPPORTED_FILE_TYPE,
     422: ErrorCode.INVALID_INPUT,
+    # The SPEC catalogue has no RATE_LIMITED code; keep the catalogue stable and use
+    # a dedicated safe message for 429 (see phase 7 rate limits).
+    429: ErrorCode.INVALID_INPUT,
 }
 
 _MESSAGE_BY_HTTP_STATUS: Final[Mapping[int, str]] = {
@@ -68,6 +71,7 @@ _MESSAGE_BY_HTTP_STATUS: Final[Mapping[int, str]] = {
     413: "The uploaded file is too large.",
     415: "The file type is not supported.",
     422: "The request could not be processed.",
+    429: "Too many requests. Wait a moment and try again.",
 }
 
 
@@ -161,4 +165,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, handle_request_validation_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(SQLAlchemyError, handle_database_error)
+    # asyncpg can raise a bare ConnectionRefusedError before SQLAlchemy wraps it
+    # (the same case database.verify_vector_dimension already handles).
+    app.add_exception_handler(ConnectionError, handle_database_error)
     app.add_exception_handler(Exception, handle_unexpected_error)

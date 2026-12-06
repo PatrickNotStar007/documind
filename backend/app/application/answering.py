@@ -17,7 +17,12 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from app.application.citations import build_sources, resolve_citations
-from app.application.prompting import ModelAnswer, build_grounded_prompt, parse_model_answer
+from app.application.prompting import (
+    ModelAnswer,
+    build_grounded_prompt,
+    leaks_system_prompt,
+    parse_model_answer,
+)
 from app.domain.answering import (
     PARTIAL_ANSWER_LIMITATION,
     QUESTION_MAX_LENGTH,
@@ -160,6 +165,13 @@ class AnswerService:
             # The score gate passed, but the model found nothing it could confirm.
             logger.info(
                 "Answer is insufficient: technology=%s reason=model_no_answer",
+                technology_id,
+            )
+            return AnswerResult.insufficient()
+        if leaks_system_prompt(answer):
+            # A document or a vulnerable model tried to echo system-only text.
+            logger.warning(
+                "Answer rejected: possible system prompt disclosure: technology=%s",
                 technology_id,
             )
             return AnswerResult.insufficient()

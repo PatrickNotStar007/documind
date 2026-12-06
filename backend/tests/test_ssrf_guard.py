@@ -107,6 +107,30 @@ async def test_every_resolved_address_is_checked() -> None:
     assert exc_info.value.code is ErrorCode.URL_NOT_ALLOWED
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "2130706433",  # decimal 127.0.0.1
+        "3232235521",  # decimal 192.168.0.1
+        "0177.0.0.1",  # octal
+        "0x7f000001",  # hexadecimal
+        "0x7f.0.0.1",  # mixed hexadecimal
+        "127.1",  # short form
+        "017700000001",  # octal integer
+    ],
+)
+async def test_legacy_numeric_ipv4_forms_are_parsed_and_blocked(host: str) -> None:
+    resolver = StaticResolver({})
+    guard = SsrfGuard(resolver=resolver)
+
+    with pytest.raises(AppError) as exc_info:
+        await guard.resolve_pinned(host, 80)
+
+    assert exc_info.value.code is ErrorCode.URL_NOT_ALLOWED
+    # The literal is recognised, so DNS is not consulted at all.
+    assert resolver.calls == 0
+
+
 async def test_loopback_is_blocked_by_default() -> None:
     guard = SsrfGuard(resolver=StaticResolver({"localhost": ["127.0.0.1"]}))
 
@@ -173,6 +197,34 @@ async def test_pinned_backend_rejects_a_rebound_private_answer() -> None:
 
     assert exc_info.value.code is ErrorCode.URL_NOT_ALLOWED
     assert delegate.hosts == []
+
+
+class ChangingResolver:
+    """Answers public first and private later, like a rebinding DNS server."""
+
+    def __init__(self, answers: Sequence[Sequence[str]]) -> None:
+        self._answers = list(answers)
+        self.calls = 0
+
+    async def __call__(self, host: str, port: int) -> Sequence[str]:
+        del host, port
+        answer = self._answers[min(self.calls, len(self._answers) - 1)]
+        self.calls += 1
+        return answer
+
+
+async def test_each_connection_resolves_and_checks_the_address_again() -> None:
+    resolver = ChangingResolver([[PUBLIC], ["127.0.0.1"]])
+    delegate = RecordingBackend()
+    backend = PinnedNetworkBackend(SsrfGuard(resolver=resolver), delegate)
+
+    await backend.connect_tcp("docs.example", 443)
+    with pytest.raises(AppError) as exc_info:
+        await backend.connect_tcp("docs.example", 443)
+
+    assert exc_info.value.code is ErrorCode.URL_NOT_ALLOWED
+    assert delegate.hosts == [PUBLIC]
+    assert resolver.calls == 2
 
 
 async def test_pinned_backend_rejects_unix_sockets() -> None:

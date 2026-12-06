@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.answering import AnswerService
@@ -14,6 +14,7 @@ from app.application.retrieval import RetrievalService
 from app.domain.repositories import SourceRepository, TechnologyRepository
 from app.domain.storage import FileStore
 from app.infrastructure.config import Settings
+from app.infrastructure.rate_limit import InMemoryRateLimiter
 from app.infrastructure.repositories import (
     SqlAlchemySourceRepository,
     SqlAlchemyTechnologyRepository,
@@ -69,3 +70,80 @@ def get_answer_service(request: Request) -> AnswerService:
     """Provide the answering service created during application startup."""
     service: AnswerService = request.app.state.answer_service
     return service
+
+
+def get_rate_limiter(request: Request) -> InMemoryRateLimiter:
+    """Provide the process-local limiter created during application startup."""
+    limiter: InMemoryRateLimiter = request.app.state.rate_limiter
+    return limiter
+
+
+def _check_rate_limit(
+    *,
+    request: Request,
+    settings: Settings,
+    limiter: InMemoryRateLimiter,
+    bucket: str,
+    limit: int,
+) -> None:
+    if not settings.rate_limit_enabled:
+        return
+    client = request.client.host if request.client is not None else "unknown"
+    allowed = limiter.allow(
+        bucket=bucket,
+        client=client,
+        limit=limit,
+        window_seconds=settings.rate_limit_window_seconds,
+    )
+    if not allowed:
+        # The SPEC error catalogue has no RATE_LIMITED code; 429 maps to
+        # INVALID_INPUT with a dedicated safe message (see app/api/errors.py).
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests.",
+        )
+
+
+async def rate_limit_answers(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+) -> None:
+    """Limit ``POST /answers`` per client."""
+    _check_rate_limit(
+        request=request,
+        settings=settings,
+        limiter=limiter,
+        bucket="answers",
+        limit=settings.rate_limit_answers,
+    )
+
+
+async def rate_limit_source_writes(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+) -> None:
+    """Limit URL additions and uploads per client."""
+    _check_rate_limit(
+        request=request,
+        settings=settings,
+        limiter=limiter,
+        bucket="source-writes",
+        limit=settings.rate_limit_source_writes,
+    )
+
+
+async def rate_limit_reindex(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+) -> None:
+    """Limit manual re-index requests per client."""
+    _check_rate_limit(
+        request=request,
+        settings=settings,
+        limiter=limiter,
+        bucket="reindex",
+        limit=settings.rate_limit_reindex,
+    )

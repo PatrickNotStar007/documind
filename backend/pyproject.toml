@@ -52,4 +52,5 @@ markers = [
     "integration: требует запущенного PostgreSQL (TEST_DATABASE_URL)",
     "slow: долгий тест, исключён из обычного прогона",
     "model: требует скачанную реальную embedding-модель (RUN_MODEL_TESTS=1)",
+    "eval: детерминированный eval-набор answer pipeline (без сети и БД)",
 ]

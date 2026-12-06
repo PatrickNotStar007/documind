@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.errors import register_exception_handlers
+from app.api.middleware import BodySizeLimitMiddleware
 from app.api.v1.router import api_router
 from app.application.answering import AnswerService
 from app.application.indexing import IndexingService, recover_interrupted_indexing
@@ -24,6 +25,7 @@ from app.infrastructure.file_store import LocalFileStore
 from app.infrastructure.indexing_store import SqlAlchemyIndexingStore
 from app.infrastructure.llm import build_llm_provider
 from app.infrastructure.loaders import build_source_loaders
+from app.infrastructure.rate_limit import InMemoryRateLimiter
 from app.infrastructure.retrieval_store import SqlAlchemyRetrievalStore
 from app.infrastructure.seed import seed_catalog_at_startup
 
@@ -44,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         file_store = LocalFileStore(resolved_settings.upload_dir)
         app.state.file_store = file_store
+        app.state.rate_limiter = InMemoryRateLimiter()
         embedding_provider = build_embedding_provider(resolved_settings)
         app.state.embedding_provider = embedding_provider
         # The provider validates EMBEDDING_DIM against the known model; this check
@@ -93,6 +96,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = resolved_settings
     register_exception_handlers(application)
+    application.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=resolved_settings.max_request_body_bytes,
+    )
     application.include_router(api_router, prefix="/api/v1")
     return application
 

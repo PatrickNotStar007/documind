@@ -6,7 +6,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.deps import get_answer_service, get_technology_repository
+from app.api.deps import (
+    get_answer_service,
+    get_technology_repository,
+    rate_limit_answers,
+)
 from app.api.schemas import (
     AnswerCreate,
     AnswerResponse,
@@ -36,6 +40,7 @@ router = APIRouter(tags=["answers"])
 )
 async def answer_endpoint(
     payload: AnswerCreate,
+    _rate_limit: Annotated[None, Depends(rate_limit_answers)],
     technologies: Annotated[TechnologyRepository, Depends(get_technology_repository)],
     answering: Annotated[AnswerService, Depends(get_answer_service)],
 ) -> AnswerResponse:

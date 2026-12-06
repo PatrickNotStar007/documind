@@ -10,6 +10,7 @@ returned text and retries once on invalid output.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -31,6 +32,7 @@ _DEEPSEEK_PROVIDER = "deepseek"
 _DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 _DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
 _DEFAULT_MAX_OUTPUT_TOKENS = 800
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 _DEEPSEEK_TIMEOUT_MESSAGE = "The language model provider did not respond in time."
 _DEEPSEEK_UNREACHABLE_MESSAGE = "The language model provider is unreachable."
@@ -123,6 +125,8 @@ class DeepSeekLLMProvider:
         temperature: float = 0.0,
         max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS,
         request_timeout_seconds: float = 60.0,
+        max_retries: int = 0,
+        retry_backoff_seconds: float = 0.5,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if not api_key.strip():
@@ -133,6 +137,10 @@ class DeepSeekLLMProvider:
             raise ValueError("max_output_tokens must be positive")
         if request_timeout_seconds <= 0:
             raise ValueError("request_timeout_seconds must be positive")
+        if max_retries < 0:
+            raise ValueError("max_retries must not be negative")
+        if retry_backoff_seconds < 0:
+            raise ValueError("retry_backoff_seconds must not be negative")
 
         self._api_key = api_key.strip()
         self._endpoint = _deepseek_chat_endpoint(base_url)
@@ -140,6 +148,8 @@ class DeepSeekLLMProvider:
         self._temperature = temperature
         self._max_output_tokens = max_output_tokens
         self._request_timeout_seconds = request_timeout_seconds
+        self._max_retries = max_retries
+        self._retry_backoff_seconds = retry_backoff_seconds
         # Injectable for tests; production creates a short-lived client per request so
         # the provider has no lifecycle to manage in the application lifespan.
         self._client = client
@@ -165,32 +175,59 @@ class DeepSeekLLMProvider:
             "Content-Type": "application/json",
         }
 
-        try:
-            response = await self._post(payload=payload, headers=headers)
-        except httpx.TimeoutException as exc:
-            logger.warning("DeepSeek request timed out: model=%s", self._model)
-            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_TIMEOUT_MESSAGE) from exc
-        except httpx.HTTPError as exc:
-            logger.warning(
-                "DeepSeek request failed: model=%s error=%s",
-                self._model,
-                type(exc).__name__,
-            )
-            raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_UNREACHABLE_MESSAGE) from exc
+        attempts = self._max_retries + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                response = await self._post(payload=payload, headers=headers)
+            except httpx.TimeoutException as exc:
+                if attempt < attempts:
+                    await self._wait_before_retry(attempt)
+                    continue
+                logger.warning("DeepSeek request timed out: model=%s", self._model)
+                raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_TIMEOUT_MESSAGE) from exc
+            except httpx.HTTPError as exc:
+                if attempt < attempts:
+                    await self._wait_before_retry(attempt)
+                    continue
+                logger.warning(
+                    "DeepSeek request failed: model=%s error=%s",
+                    self._model,
+                    type(exc).__name__,
+                )
+                raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_UNREACHABLE_MESSAGE) from exc
 
-        if response.status_code >= 400:
-            # Never log or return the response body: it may echo the prompt.
-            logger.warning(
-                "DeepSeek API error: model=%s status=%s",
-                self._model,
-                response.status_code,
-            )
-            raise AppError(
-                ErrorCode.LLM_PROVIDER_ERROR,
-                _deepseek_message_for_status(response.status_code),
-            )
+            if response.status_code >= 400:
+                # Never log or return the response body: it may echo the prompt.
+                if response.status_code in _RETRYABLE_STATUS_CODES and attempt < attempts:
+                    logger.warning(
+                        "DeepSeek API error, retrying: model=%s status=%s attempt=%s/%s",
+                        self._model,
+                        response.status_code,
+                        attempt,
+                        attempts,
+                    )
+                    await self._wait_before_retry(attempt)
+                    continue
+                logger.warning(
+                    "DeepSeek API error: model=%s status=%s",
+                    self._model,
+                    response.status_code,
+                )
+                raise AppError(
+                    ErrorCode.LLM_PROVIDER_ERROR,
+                    _deepseek_message_for_status(response.status_code),
+                )
 
-        return LLMResponse(content=self._parse_content(response))
+            return LLMResponse(content=self._parse_content(response))
+
+        # The loop always returns or raises; this keeps type checkers satisfied.
+        raise AppError(ErrorCode.LLM_PROVIDER_ERROR, _DEEPSEEK_GENERIC_MESSAGE)
+
+    async def _wait_before_retry(self, attempt: int) -> None:
+        if self._retry_backoff_seconds <= 0:
+            return
+        delay = self._retry_backoff_seconds * (2 ** (attempt - 1))
+        await asyncio.sleep(delay)
 
     async def _post(
         self,
@@ -306,6 +343,8 @@ def build_llm_provider(settings: Settings) -> LLMProvider:
             temperature=settings.llm_temperature,
             max_output_tokens=settings.llm_max_output_tokens,
             request_timeout_seconds=settings.llm_request_timeout_seconds,
+            max_retries=settings.llm_max_retries,
+            retry_backoff_seconds=settings.llm_retry_backoff_seconds,
         )
 
     raise AppError(

@@ -1,0 +1,9 @@
+# Gitleaks configuration for the DocuMind repository.
+# The only known non-secret is the deterministic API key used by the DeepSeek adapter
+# unit test; every real secret must stay in the untracked .env file.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Deterministic test API key used by backend/tests/test_deepseek_provider.py"
+regexes = ['''test-deepseek-key''']

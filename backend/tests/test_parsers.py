@@ -144,6 +144,16 @@ def test_pdf_preserves_page_numbers() -> None:
     assert "Second page text" in document.blocks[1].text
 
 
+def test_pdf_extracted_text_limit_is_enforced() -> None:
+    source = _source(SourceType.PDF, file_name="manual.pdf")
+    content = make_pdf(["A" * 500])
+
+    with pytest.raises(AppError) as exc_info:
+        PdfDocumentParser(max_pages=10, max_text_bytes=100).parse(content, source=source)
+
+    assert exc_info.value.code is ErrorCode.DOCUMENT_PARSE_FAILED
+
+
 def test_pdf_page_limit_is_enforced() -> None:
     source = _source(SourceType.PDF, file_name="manual.pdf")
     content = make_pdf(["One", "Two"])
@@ -195,6 +205,37 @@ def test_html_uses_the_page_title_override() -> None:
     )
 
     assert document.title == "Custom title"
+
+
+def test_html_extracted_text_limit_is_enforced() -> None:
+    source = _source(SourceType.WEB, url="https://docs.example/guide")
+
+    with pytest.raises(AppError) as exc_info:
+        HtmlDocumentParser(max_text_bytes=10).parse(
+            _html_document().encode(),
+            source=source,
+            page_url="https://docs.example/guide",
+        )
+
+    assert exc_info.value.code is ErrorCode.DOCUMENT_PARSE_FAILED
+
+
+def test_deeply_nested_html_does_not_raise_an_unexpected_error() -> None:
+    source = _source(SourceType.WEB, url="https://docs.example/deep")
+    body = "<div>" * 3000 + "<p>Deeply nested documentation text.</p>" + "</div>" * 3000
+    html = f"<html><head><title>Deep</title></head><body>{body}</body></html>"
+
+    try:
+        document = HtmlDocumentParser().parse(
+            html.encode(),
+            source=source,
+            page_url="https://docs.example/deep",
+        )
+    except AppError as exc:
+        # A graceful parser limit is acceptable; an unhandled RecursionError is not.
+        assert exc.code is ErrorCode.DOCUMENT_PARSE_FAILED
+    else:
+        assert document.blocks
 
 
 def test_html_without_readable_text_is_rejected() -> None:

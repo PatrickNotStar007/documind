@@ -112,6 +112,11 @@ def settings(tmp_path: Path) -> Settings:
         embedding_dim=384,
         # Only the phase 5 fake LLM adapter exists; keep tests independent of .env.
         llm_provider="fake",
+        # Fake embeddings are deterministic random vectors with near-zero cosine
+        # similarity; the production threshold calibrated for the real e5 model
+        # would empty every retrieval test. Integration tests that exercise the
+        # threshold set it explicitly.
+        retrieval_min_score=0.0,
         # Catalog and upload tests assert the state right after the request; running
         # a real crawler there would make them network-dependent. Indexing tests
         # opt in with their own settings copy.
